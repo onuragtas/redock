@@ -36,7 +36,11 @@ func isSSEResponse(resp *http.Response) bool {
 // clearWriteDeadline drops the server-wide write deadline for the response in
 // flight. Server.WriteTimeout would otherwise cut a long-lived stream mid
 // flight, and resolveTimeouts never yields zero for it, so it cannot be
-// switched off through configuration.
+// switched off through configuration. If the response was getting idle
+// deadlines, they stop sliding so they cannot re-arm it.
 func clearWriteDeadline(w http.ResponseWriter) {
+	if lw, ok := w.(*loggingResponseWriter); ok {
+		lw.idle.stop()
+	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 }

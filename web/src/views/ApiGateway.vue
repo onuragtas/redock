@@ -2474,7 +2474,7 @@ v-for="domain in certificateInfo.lets_encrypt_domains" :key="domain"
           <h4 class="font-semibold mb-3">{{ t('gw.timeoutsSeconds') }}</h4>
           <p class="text-xs text-slate-500 mb-3">
             Global defaults. Per-route timeout overrides per-service, which overrides the request timeout below.
-            Server Write must be ≥ the longest expected request, otherwise it caps everything.
+            Server Read / Write are idle limits: a transfer is cut only after that many seconds without data, however long it runs.
           </p>
           <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
             <FormField :label="t('gw.requestTimeoutOverall')">

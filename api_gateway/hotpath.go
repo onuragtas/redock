@@ -22,6 +22,7 @@ import (
 type capturingBody struct {
 	io.ReadCloser
 	limit int
+	idle  *idleDeadline // slid forward while an upload is flowing; may be nil
 
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -31,6 +32,12 @@ type capturingBody struct {
 func (c *capturingBody) Read(p []byte) (int, error) {
 	n, err := c.ReadCloser.Read(p)
 	if n > 0 {
+		// Not on the read that ends the body: by then the HTTP/1 server has
+		// cleared the read deadline for its background read, and re-arming
+		// it would let its expiry cancel the request mid-response.
+		if err == nil {
+			c.idle.readProgress()
+		}
 		c.mu.Lock()
 		c.n += int64(n)
 		switch {
