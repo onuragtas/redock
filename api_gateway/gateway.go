@@ -969,6 +969,7 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 
 	var reqInfo bodyLogInfo
 	var reqCounter *countingReadCloser
+	var idle *idleDeadline
 	if grpcReq {
 		// gRPC streams are long-lived and full duplex: the body must flow through
 		// unbuffered, and the server-wide read/write deadlines must not cut the
@@ -988,15 +989,21 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 		// a stream has no end to log.
 		clearWriteDeadline(w)
 		bodyLimit = 0
+	} else {
+		// Everything else (downloads, uploads, plain API calls) gets idle
+		// deadlines: the connection lives as long as data keeps flowing.
+		to := g.resolveTimeouts()
+		idle = newIdleDeadline(w, to.serverRead, to.serverWrite)
 	}
 
 	lw := newLoggingResponseWriter(w, bodyLimit)
+	lw.idle = idle
 	// The request body streams through to the upstream; only its first
 	// bodyLimit bytes are kept for the log. Reading it whole first would hold
 	// an entire upload in memory and delay the upstream until it finished.
 	var reqCapture *capturingBody
 	if !grpcReq && r.Body != nil && r.Body != http.NoBody {
-		reqCapture = &capturingBody{ReadCloser: r.Body, limit: bodyLimit}
+		reqCapture = &capturingBody{ReadCloser: r.Body, limit: bodyLimit, idle: idle}
 		r.Body = reqCapture
 	}
 	requestBodyInfo := func() bodyLogInfo {
@@ -2804,6 +2811,7 @@ type loggingResponseWriter struct {
 	limit        int
 	statusCode   int
 	bytesWritten int64
+	idle         *idleDeadline // nil for gRPC and SSE, whose deadlines are cleared
 }
 
 func newLoggingResponseWriter(w http.ResponseWriter, limit int) *loggingResponseWriter {
@@ -2836,7 +2844,13 @@ func (lrw *loggingResponseWriter) Write(b []byte) (int, error) {
 		}
 	}
 	lrw.bytesWritten += int64(len(b))
-	return lrw.ResponseWriter.Write(b)
+	n, err := lrw.ResponseWriter.Write(b)
+	if n > 0 {
+		// After the write, not before: an upstream that goes silent mid
+		// response must find the deadline expired when it resumes.
+		lrw.idle.writeProgress()
+	}
+	return n, err
 }
 
 func (lrw *loggingResponseWriter) StatusCode() int {
@@ -2868,6 +2882,7 @@ func (lrw *loggingResponseWriter) Flush() {
 	if flusher, ok := lrw.ResponseWriter.(http.Flusher); ok {
 		flusher.Flush()
 	}
+	lrw.idle.writeProgress()
 }
 
 func (lrw *loggingResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
