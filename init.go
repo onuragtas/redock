@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -24,9 +25,11 @@ import (
 	"redock/platform/memguard"
 	"redock/platform/memory"
 	"redock/platform/migrations"
+	"redock/rtc_server"
 	"redock/saved_commands"
 	"redock/traffic_inspector"
 	"redock/tunnel_server"
+	"redock/turn_server"
 	"redock/vpn_server"
 	"time"
 
@@ -107,6 +110,11 @@ func initialize() {
 	deployment.Init(dockerEnvironmentManager)
 	api_gateway.Init(dockerEnvironmentManager)
 	onion_proxy.Init(dockerEnvironmentManager)
+	turn_server.Init() // after api_gateway: TURNS uses its certificate
+	if joinUI, err := fs.Sub(embedDirStatic, "web/dist/rtc-join"); err == nil {
+		rtc_server.SetJoinUI(joinUI) // Redock's room-join page, served by the SFU
+	}
+	rtc_server.Init(dockerEnvironmentManager) // after api_gateway: it may own a gateway route
 	dns_server.Init(dockerEnvironmentManager)
 	vpn_server.Init()
 	traffic_inspector.Init(db)
@@ -164,18 +172,11 @@ func initialize() {
 	api_gateway.GetGateway().StartAll()
 	network.ApplyPersistedAliases(globalDB)
 
-	// Auto-start persisted tunnel clients flagged AutoStart, once the tunnel
-	// daemon and gateway routes are up. Backgrounded so boot is not blocked.
-	go func() {
-		if !tunnel_server.FeatureEnabled {
-			return
-		}
-		time.Sleep(3 * time.Second)
-		controllers.StartPersistedAutoTunnels()
-		// Remote-managed agents: register with their servers and open assigned
-		// tunnels. Runs without a logged-in user (uses stored credentials/secret).
+	// Enrolled devices run their agent loop. Tunnels are never started on the
+	// server itself (the old persisted auto-start configs are ignored).
+	if tunnel_server.FeatureEnabled {
 		controllers.StartTunnelAgents()
-	}()
+	}
 }
 
 // registerEntities registers all entity types with the database
@@ -262,6 +263,13 @@ func registerEntities(db *memory.Database) error {
 		{"onion_services", func() error {
 			return memory.Register[*onion_proxy.OnionServiceEntity](db, onion_proxy.TableOnionServices)
 		}},
+		{"turn_config", func() error { return memory.Register[*turn_server.TURNConfigEntity](db, turn_server.TableTURNConfig) }},
+		{"turn_stats", func() error { return memory.Register[*turn_server.TURNStatsEntity](db, turn_server.TableTURNStats) }},
+		{"turn_apps", func() error { return memory.Register[*turn_server.TURNAppEntity](db, turn_server.TableTURNApps) }},
+		{"rtc_rooms", func() error { return memory.Register[*rtc_server.RTCRoomEntity](db, rtc_server.TableRTCRooms) }},
+		{"rtc_audit", func() error { return memory.Register[*rtc_server.RTCAuditEntity](db, rtc_server.TableRTCAudit) }},
+		{"rtc_api_keys", func() error { return memory.Register[*rtc_server.RTCAPIKeyEntity](db, rtc_server.TableRTCAPIKeys) }},
+		{"rtc_config", func() error { return memory.Register[*rtc_server.RTCConfigEntity](db, rtc_server.TableRTCConfig) }},
 		{"jwt_secrets", func() error { return memory.Register[*jwtsecrets.JWTSecretsEntity](db, jwtsecrets.TableName) }},
 		{"memguard_config", func() error { return memory.Register[*memguard.ConfigEntity](db, memguard.TableName) }},
 		{"notify_settings", func() error { return memory.Register[*notify.Settings](db, notify.TableName) }},
@@ -278,6 +286,9 @@ func registerEntities(db *memory.Database) error {
 			return memory.Register[*tunnel_server.TunnelClientConfig](db, tunnel_server.TableTunnelClientConfigs)
 		}},
 		{"tunnel_agents", func() error { return memory.Register[*tunnel_server.TunnelAgent](db, tunnel_server.TableTunnelAgents) }},
+		{"tunnel_agent_local", func() error {
+			return memory.Register[*tunnel_server.TunnelAgentLocal](db, tunnel_server.TableTunnelAgentLocal)
+		}},
 		{"tunnel_agent_assignments", func() error {
 			return memory.Register[*tunnel_server.TunnelAgentAssignment](db, tunnel_server.TableTunnelAgentAssignments)
 		}},

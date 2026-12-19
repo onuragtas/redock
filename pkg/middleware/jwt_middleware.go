@@ -67,6 +67,9 @@ func panelUser(id int) (*models.User, int, string) {
 	if err != nil || user == nil {
 		return nil, fiber.StatusUnauthorized, "user not found"
 	}
+	if user.Disabled() {
+		return nil, fiber.StatusUnauthorized, "account disabled"
+	}
 	return user, 0, ""
 }
 

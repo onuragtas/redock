@@ -25,6 +25,7 @@ var allMenuItems = []MenuItem{
 	{Path: "/ip_alias", Name: "IP Alias", Icon: "mdiNetworkOutline"},
 	{Path: "/api-gateway", Name: "API Gateway", Icon: "mdiNetworkOutline"},
 	{Path: "/onion-services", Name: "Onion Services", Icon: "mdiIncognito"},
+	{Path: "/rtc", Name: "WebRTC", Icon: "mdiVideo"}, // SFU + TURN/STUN tabs
 	{Path: "/dns-server", Name: "DNS Server", Icon: "mdiDns"},
 	{Path: "/vpn-server", Name: "VPN Server", Icon: "mdiServerNetwork"},
 	{Path: "/email-server", Name: "Email Server", Icon: "mdiEmail"},

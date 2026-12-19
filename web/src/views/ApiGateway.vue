@@ -157,6 +157,7 @@ const newRoute = ref({
   methods: '',
   hosts: '',
   strip_path: true,
+  allow_plain_http: false,
   preserve_host: false,
   host_rewrite: '',
   priority: 0,
@@ -545,6 +546,7 @@ const openAddRouteModal = () => {
     methods: '',
     hosts: '',
     strip_path: true,
+    allow_plain_http: false,
     preserve_host: false,
     host_rewrite: '',
     priority: 0,
@@ -696,6 +698,7 @@ const openEditRouteModal = (route) => {
     preserve_host: route.preserve_host === true,
     observability_enabled: route.observability_enabled !== false,
     lets_encrypt: route.lets_encrypt === true,
+    allow_plain_http: route.allow_plain_http === true,
     upstream_id: findUpstreamOption(upstreamId),
     cors: cors ? {
       enabled: !!cors.enabled,
@@ -2241,6 +2244,9 @@ v-for="domain in certificateInfo.lets_encrypt_domains" :key="domain"
           <FormField>
             <FormCheckRadio v-model="newRoute.rate_limit_enabled" :label="t('gw.enableRateLimiting')" name="rate_limit" />
           </FormField>
+          <FormField :help="t('gw.allowPlainHttpHelp')">
+            <FormCheckRadio v-model="newRoute.allow_plain_http" :label="t('gw.allowPlainHttp')" name="allow_plain_http" />
+          </FormField>
         </div>
         <FormField>
           <FormCheckRadio v-model="newRoute.preserve_host" :label="t('gw.preserveHost')" name="preserve_host" />
@@ -2613,6 +2619,9 @@ v-for="domain in certificateInfo.lets_encrypt_domains" :key="domain"
           </FormField>
           <FormField>
             <FormCheckRadio v-model="editingRoute.enabled" :label="t('common.enabled')" name="edit_route_enabled" />
+          </FormField>
+          <FormField :help="t('gw.allowPlainHttpHelp')">
+            <FormCheckRadio v-model="editingRoute.allow_plain_http" :label="t('gw.allowPlainHttp')" name="edit_allow_plain_http" />
           </FormField>
         </div>
         <FormField>

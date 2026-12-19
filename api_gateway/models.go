@@ -75,6 +75,11 @@ type Route struct {
 	ResponseHeaders      map[string]string `json:"response_headers,omitempty"` // extra response headers for this route
 	Timeout              int               `json:"timeout,omitempty"`          // overall upstream request timeout in seconds; 0 = inherit from service then global
 	LetsEncrypt          bool              `json:"lets_encrypt,omitempty"`     // include this route's hosts in the Let's Encrypt certificate
+	AllowedClientIPs     []string          `json:"allowed_client_ips,omitempty"` // IPs/CIDRs allowed to use this route; empty = everyone
+	// AllowPlainHTTP serves this route over plain HTTP too. By default a plain
+	// HTTP request for a host the gateway's certificate covers is redirected to
+	// HTTPS, and HTTPS responses carry HSTS.
+	AllowPlainHTTP bool `json:"allow_plain_http,omitempty"`
 	Enabled              bool              `json:"enabled"`
 }
 
@@ -93,7 +98,9 @@ type UDPRoute struct {
 	Name       string `json:"name,omitempty"`
 	ListenPort int    `json:"listen_port"` // UDP port the gateway listens on
 	ServiceID  string `json:"service_id"`  // ID of the backend service (Host:Port, Protocol=udp)
-	Enabled    bool   `json:"enabled"`
+	// AllowedClientIPs are the IPs/CIDRs whose packets are forwarded; empty = everyone.
+	AllowedClientIPs []string `json:"allowed_client_ips,omitempty"`
+	Enabled          bool     `json:"enabled"`
 }
 
 // TCPRoute maps a TCP listen port to a backend service (raw TCP forwarding, e.g. for tunnel).
@@ -102,7 +109,9 @@ type TCPRoute struct {
 	Name       string `json:"name,omitempty"`
 	ListenPort int    `json:"listen_port"` // TCP port the gateway listens on
 	ServiceID  string `json:"service_id"`  // ID of the backend service (Host:Port)
-	Enabled    bool   `json:"enabled"`
+	// AllowedClientIPs are the IPs/CIDRs allowed to connect; empty = everyone.
+	AllowedClientIPs []string `json:"allowed_client_ips,omitempty"`
+	Enabled          bool     `json:"enabled"`
 }
 
 // CORSConfig holds CORS response header settings for the gateway
@@ -424,6 +433,7 @@ type Gateway struct {
 	routeLimiters     map[string]*rateLimiter // per-route rate limiters keyed by route ID
 	routeLimiterMu    sync.Mutex
 	certs             certCache // parsed TLS certificate, reloaded on file change
+	httpsUp           atomic.Bool // the HTTPS listener is serving
 }
 
 // gatewayStatsTracker tracks gateway statistics

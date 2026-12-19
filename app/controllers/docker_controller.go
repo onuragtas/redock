@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log"
 	"os"
+	"path/filepath"
 	"redock/devenv"
 	docker_manager "redock/docker-manager"
 	"redock/selfupdate"
@@ -343,6 +344,9 @@ func GetVHostContent(c *fiber.Ctx) error {
 		})
 	}
 
+	if !vhostFileAllowed(model.Path) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "msg": "not a virtual host file"})
+	}
 	file, err := os.ReadFile(model.Path)
 
 	return c.Status(fiber.StatusOK).JSON(fiber.Map{
@@ -380,7 +384,10 @@ func SetVHostContent(c *fiber.Ctx) error {
 		})
 	}
 
-	err := os.WriteFile(model.Path, []byte(model.Content), 0777)
+	if !vhostFileAllowed(model.Path) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "msg": "not a virtual host file"})
+	}
+	err := os.WriteFile(model.Path, []byte(model.Content), 0644)
 
 	return c.Status(fiber.StatusOK).JSON(fiber.Map{
 		"error": err != nil,
@@ -413,6 +420,9 @@ func GetVHostEnvMode(c *fiber.Ctx) error {
 		})
 	}
 
+	if !vhostFileAllowed(model.Path) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "msg": "not a virtual host file"})
+	}
 	content, err := os.ReadFile(model.Path)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
@@ -455,6 +465,9 @@ func ToggleVHostEnvMode(c *fiber.Ctx) error {
 		})
 	}
 
+	if !vhostFileAllowed(model.Path) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "msg": "not a virtual host file"})
+	}
 	content, err := os.ReadFile(model.Path)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
@@ -622,6 +635,9 @@ func GetVHostTerminalInfo(c *fiber.Ctx) error {
 		})
 	}
 
+	if !vhostFileAllowed(model.Path) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "msg": "not a virtual host file"})
+	}
 	content, err := os.ReadFile(model.Path)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
@@ -733,6 +749,9 @@ func DeleteVHost(c *fiber.Ctx) error {
 		})
 	}
 
+	if !vhostFileAllowed(model.Path) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "msg": "not a virtual host file"})
+	}
 	err := os.Remove(model.Path)
 
 	return c.Status(fiber.StatusOK).JSON(fiber.Map{
@@ -1206,4 +1225,25 @@ func RemoveService(c *fiber.Ctx) error {
 		"msg":   nil,
 		"data":  fiber.Map{},
 	})
+}
+
+// vhostFileAllowed reports whether path is one of the virtual host config
+// files the panel lists (under the nginx and httpd config directories). The
+// vhost endpoints read, write and delete the path they are given as root, so
+// anything else — /etc/cron.d, the panel's own data files — is refused.
+func vhostFileAllowed(path string) bool {
+	if path == "" {
+		return false
+	}
+	want := filepath.Clean(path)
+	manager := docker_manager.GetDockerManager()
+	if manager == nil || manager.Virtualhost == nil {
+		return false
+	}
+	for _, f := range manager.Virtualhost.VirtualHosts() {
+		if filepath.Clean(f) == want {
+			return true
+		}
+	}
+	return false
 }

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"redock/email_server"
+	"redock/pkg/middleware"
 	"redock/pkg/utils"
 	"redock/tunnel_server"
 	"redock/tunnel_server/client"
@@ -58,238 +59,124 @@ func stopRunnersForDomainExcept(domain, exceptKey string) {
 	})
 }
 
-// requireTunnelServerBearer returns tunnel user ID if Authorization: Bearer <token> is valid (tunnel_server OAuth2).
-func requireTunnelServerBearer(c *fiber.Ctx) (uint, bool) {
-	userID, isAdmin, ok := getTunnelServerAuth(c)
-	if !ok || isAdmin {
-		return 0, false
-	}
-	return userID, true
-}
-
-// getTunnelServerAuth returns (userID, isAdmin, ok). Önce tunnel_server OAuth2 token dene; olmazsa Redock JWT dene (admin).
-func getTunnelServerAuth(c *fiber.Ctx) (userID uint, isAdmin bool, ok bool) {
+// tunnelBearer returns the bearer token of the request, or "".
+func tunnelBearer(c *fiber.Ctx) string {
 	auth := c.Get("Authorization")
-	if auth == "" {
-		return 0, false, false
-	}
 	const prefix = "Bearer "
 	if !strings.HasPrefix(auth, prefix) {
-		return 0, false, false
+		return ""
 	}
-	token := strings.TrimSpace(auth[len(prefix):])
+	return strings.TrimSpace(auth[len(prefix):])
+}
+
+// getTunnelServerAuth says who is calling a tunnel server endpoint:
+//   - a tunnel user token (approved, active user) → (userID, false, true)
+//   - a panel token of an existing admin          → (0, true, true)
+//
+// Agent tokens are for the daemon only and are refused here, and so is a panel
+// token of a non-admin user.
+func getTunnelServerAuth(c *fiber.Ctx) (userID uint, isAdmin bool, ok bool) {
+	token := tunnelBearer(c)
 	if token == "" {
 		return 0, false, false
 	}
-	// 1) Tunnel server OAuth2 token
-	uid, err := tunnel_server.ValidateTunnelToken(token)
-	if err == nil {
-		return uid, false, true
+	if p, err := tunnel_server.ValidateTunnelToken(token); err == nil {
+		if p.IsUser() {
+			return p.UserID, false, true
+		}
+		return 0, false, false
 	}
-	// 2) Redock JWT = admin (Redock'a giriş yapan kullanıcı sunucuyu yönetir)
-	meta, err := utils.ExtractTokenMetadata(c)
-	if err == nil && meta != nil {
+	if middleware.IsPanelAdmin(c) {
 		return 0, true, true
 	}
 	return 0, false, false
 }
 
-// UpdateDockerImages method to create a new user.
-// @Description Create a new user.
-// @Summary create a new user
-// @Tags User
-// @Accept json
-// @Produce json
-// @Param email body string true "Email"
-// @Param password body string true "Password"
-// @Param user_role body string true "User role"
-// @Success 200 {object} models.User
-// @Router /v1/docker/env [get]
-// CheckUser validates Bearer token (tunnel_server OAuth2) and returns login status.
+// CheckUser validates the Bearer token and returns login status.
 func CheckUser(c *fiber.Ctx) error {
-	userID, _, ok := getTunnelServerAuth(c)
-	if !ok {
-		return c.Status(fiber.StatusOK).JSON(fiber.Map{
-			"error": false,
-			"msg":   nil,
-			"data":  fiber.Map{"login": false},
-		})
-	}
-	_ = userID
+	_, _, ok := getTunnelServerAuth(c)
 	return c.Status(fiber.StatusOK).JSON(fiber.Map{
 		"error": false,
 		"msg":   nil,
-		"data":  fiber.Map{"login": true},
+		"data":  fiber.Map{"login": ok},
 	})
 }
 
-// TunnelLogin method to create a new user.
-// @Description Create a new user.
-// @Summary create a new user
-// @Tags User
-// @Accept json
-// @Produce json
-// @Param email body string true "Email"
-// @Param password body string true "Password"
-// @Param user_role body string true "User role"
-// @Success 200 {object} models.User
-// @Router /v1/docker/env [get]
+// TunnelLogin (public) returns a token for an approved tunnel user.
 func TunnelLogin(c *fiber.Ctx) error {
-
-	type Login struct {
+	var model struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
 	}
-
-	model := &Login{}
-	if err := c.BodyParser(model); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": true,
-			"msg":   "Invalid request: " + err.Error(),
-			"data":  nil,
-		})
+	if err := c.BodyParser(&model); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "msg": "invalid request", "data": nil})
 	}
-
-	if model.Email == "" || model.Password == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": true,
-			"msg":   "Email and password required",
-			"data":  nil,
-		})
-	}
-
 	if !tunnel_server.GetConfig().Enabled {
-		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
-			"error": true,
-			"msg":   "Tunnel server is not enabled",
-			"data":  nil,
-		})
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": true, "msg": "Tunnel server is not enabled", "data": nil})
+	}
+	if !tunnel_server.AllowLogin(middleware.ClientIP(c), model.Email) {
+		return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"error": true, "msg": "Too many attempts, try again later.", "data": nil})
 	}
 	token, err := tunnel_server.LoginTunnelUser(model.Email, model.Password)
 	if err != nil {
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
 			"error": true,
-			"msg":   "Invalid email or password. If you don't have an account, please register first.",
+			"msg":   "Invalid email or password, or the account is not approved yet.",
 			"data":  nil,
 		})
 	}
-	return c.Status(fiber.StatusOK).JSON(fiber.Map{
-		"error": false,
-		"msg":   nil,
-		"data":  fiber.Map{"token": token},
-	})
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{"error": false, "msg": nil, "data": fiber.Map{"token": token}})
 }
 
-// TunnelLogin method to create a new user.
-// @Description Create a new user.
-// @Summary create a new user
-// @Tags User
-// @Accept json
-// @Produce json
-// @Param email body string true "Email"
-// @Param password body string true "Password"
-// @Param user_role body string true "User role"
-// @Success 200 {object} models.User
-// @Router /v1/docker/env [get]
+// TunnelRegister (public) records a registration that waits for an admin's
+// approval. It never returns a token.
 func TunnelRegister(c *fiber.Ctx) error {
-
-	type Model struct {
+	var model struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
 	}
-
-	model := &Model{}
-	if err := c.BodyParser(model); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": true,
-			"msg":   err.Error(),
-		})
+	if err := c.BodyParser(&model); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "msg": "invalid request"})
 	}
-
 	if !tunnel_server.GetConfig().Enabled {
-		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
-			"error": true,
-			"msg":   "Tunnel server is not enabled",
-			"data":  nil,
-		})
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": true, "msg": "Tunnel server is not enabled", "data": nil})
 	}
-	token, err := tunnel_server.RegisterTunnelUser(model.Email, model.Password)
-	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": true,
-			"msg":   err.Error(),
-			"data":  nil,
-		})
+	if !tunnel_server.AllowRegister(middleware.ClientIP(c)) {
+		return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"error": true, "msg": "Too many registrations from this address, try again later.", "data": nil})
+	}
+	if err := tunnel_server.RegisterTunnelUser(model.Email, model.Password); err != nil {
+		status := fiber.StatusBadRequest
+		if err == tunnel_server.ErrRegistrationFull {
+			status = fiber.StatusServiceUnavailable
+		}
+		return c.Status(status).JSON(fiber.Map{"error": true, "msg": err.Error(), "data": nil})
 	}
 	return c.Status(fiber.StatusOK).JSON(fiber.Map{
 		"error": false,
-		"msg":   nil,
-		"data":  fiber.Map{"token": token},
+		"msg":   "Registration received. You can log in once an administrator approves it.",
+		"data":  fiber.Map{"pending": true},
 	})
 }
 
-// TunnelLogin method to create a new user.
-// @Description Create a new user.
-// @Summary create a new user
-// @Tags User
-// @Accept json
-// @Produce json
-// @Param email body string true "Email"
-// @Param password body string true "Password"
-// @Param user_role body string true "User role"
-// @Success 200 {object} models.User
-// @Router /v1/docker/env [get]
+// TunnelLogout is a no-op kept for the client UI (tokens are stateless).
 func TunnelLogout(c *fiber.Ctx) error {
-	return c.Status(fiber.StatusOK).JSON(fiber.Map{
-		"error": false,
-		"msg":   nil,
-		"data":  fiber.Map{},
-	})
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{"error": false, "msg": nil, "data": fiber.Map{}})
 }
 
-// TunnelUserInfo returns tunnel user info for Bearer token (tunnel_server OAuth2).
+// TunnelUserInfo returns tunnel user info for the Bearer token.
 func TunnelUserInfo(c *fiber.Ctx) error {
 	userID, isAdmin, ok := getTunnelServerAuth(c)
 	if !ok {
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
-			"error": true,
-			"msg":   "Authorization: Bearer <token> required (tunnel token or Redock JWT)",
-		})
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": true, "msg": "Authorization: Bearer <token> required"})
 	}
 	if isAdmin {
-		return c.Status(fiber.StatusOK).JSON(fiber.Map{
-			"error": false,
-			"data":  fiber.Map{"user": fiber.Map{"id": 0, "email": "admin"}},
-		})
+		return c.Status(fiber.StatusOK).JSON(fiber.Map{"error": false, "data": fiber.Map{"user": fiber.Map{"id": 0, "email": "admin"}}})
 	}
 	u, err := tunnel_server.FindTunnelUserByID(userID)
 	if err != nil || u == nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-			"error": true,
-			"msg":   "user not found",
-		})
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": true, "msg": "user not found"})
 	}
-	return c.Status(fiber.StatusOK).JSON(fiber.Map{
-		"error": false,
-		"data":  fiber.Map{"user": fiber.Map{"id": u.ID, "email": u.Email}},
-	})
-}
-
-// daemonAddr returns the address to connect to the local tunnel daemon (127.0.0.1:port).
-func daemonAddr() string {
-	cfg := tunnel_server.GetConfig()
-	if cfg == nil {
-		return "127.0.0.1:8443"
-	}
-	addr := cfg.TunnelListenAddr
-	if addr == "" {
-		return "127.0.0.1:8443"
-	}
-	_, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return "127.0.0.1:8443"
-	}
-	return net.JoinHostPort("127.0.0.1", port)
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{"error": false, "data": fiber.Map{"user": fiber.Map{"id": u.ID, "email": u.Email}}})
 }
 
 // daemonAddrForBaseURL parses tunnel server base URL (e.g. https://tunnel.example.com) and returns host:8443 for the daemon connection.
@@ -309,283 +196,73 @@ func daemonAddrForBaseURL(baseURL string) string {
 	return net.JoinHostPort(host, "8443")
 }
 
-// bearerTokenForDaemon returns the token to use for the daemon. If request is from Redock admin (JWT), generates a tunnel token for user 0.
-func bearerTokenForDaemon(c *fiber.Ctx, isAdmin bool) (string, error) {
-	if isAdmin {
-		return tunnel_server.GenerateTunnelToken(0)
+// --- Tunnel users (admin; routes sit behind JWTProtected + AdminOnly) ---
+
+func tunnelUserToMap(u *tunnel_server.TunnelUser) fiber.Map {
+	return fiber.Map{
+		"id":           u.ID,
+		"email":        u.Email,
+		"status":       u.EffectiveStatus(),
+		"approved_at":  u.ApprovedAt,
+		"created_at":   u.CreatedAt,
+		"domain_count": len(tunnel_server.FindDomainsByUserID(u.ID)),
 	}
-	auth := c.Get("Authorization")
-	const prefix = "Bearer "
-	if strings.HasPrefix(auth, prefix) {
-		return strings.TrimSpace(auth[len(prefix):]), nil
-	}
-	return "", fmt.Errorf("missing bearer token")
 }
 
-// TunnelStart accepts POST /tunnel/start. Body: DomainId, Domain, LocalIp, DestinationIp, LocalPort (tunnel-client format).
-// Starts a tunnel client in the background that connects to the daemon and forwards TCP (and optionally UDP) to the local address.
-func TunnelStart(c *fiber.Ctx) error {
-	_, isAdmin, ok := getTunnelServerAuth(c)
-	if !ok {
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
-			"error": true,
-			"msg":   "Authorization: Bearer <token> required (tunnel token or Redock JWT)",
-		})
+// TunnelServerListUsers lists tunnel users with their approval status.
+func TunnelServerListUsers(c *fiber.Ctx) error {
+	users := tunnel_server.AllTunnelUsers()
+	out := make([]fiber.Map, 0, len(users))
+	for _, u := range users {
+		out = append(out, tunnelUserToMap(u))
 	}
-	var body struct {
-		DomainId                 uint   `json:"DomainId"`
-		Domain                   string `json:"Domain"`
-		LocalIp                  string `json:"LocalIp"`
-		DestinationIp            string `json:"DestinationIp"`
-		DestinationPort          int    `json:"DestinationPort"`
-		LocalPort                int    `json:"LocalPort"`
-		LocalHttpIp              string `json:"LocalHttpIp"`
-		LocalHttpPort            int    `json:"LocalHttpPort"`
-		LocalTcpIp               string `json:"LocalTcpIp"`
-		LocalTcpPort             int    `json:"LocalTcpPort"`
-		LocalUdpIp               string `json:"LocalUdpIp"`
-		LocalUdpPort             int    `json:"LocalUdpPort"`
-		SourceBindIp             string `json:"SourceBindIp"`
-		HostRewrite              string `json:"HostRewrite"`
-		KeepaliveIntervalSeconds int    `json:"KeepaliveIntervalSeconds"`
+	return c.JSON(fiber.Map{"error": false, "data": out})
+}
+
+func tunnelUserIDParam(c *fiber.Ctx) (uint, error) {
+	id, err := strconv.ParseUint(c.Params("id"), 10, 32)
+	if err != nil || id == 0 {
+		return 0, fmt.Errorf("invalid id")
 	}
-	if err := c.BodyParser(&body); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "msg": err.Error()})
-	}
-	if body.Domain == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "msg": "Domain required"})
-	}
-	token, err := bearerTokenForDaemon(c, isAdmin)
+	return uint(id), nil
+}
+
+// TunnelServerApproveUser activates a pending (or disabled) tunnel user.
+func TunnelServerApproveUser(c *fiber.Ctx) error {
+	id, err := tunnelUserIDParam(c)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "msg": err.Error()})
 	}
-	// Legacy: single LocalIp+LocalPort / DestinationIp+DestinationPort used for both HTTP and TCP when specific addrs not set
-	legacyAddr := ""
-	if body.DestinationIp != "" && body.DestinationPort > 0 {
-		legacyAddr = net.JoinHostPort(body.DestinationIp, strconv.Itoa(body.DestinationPort))
-	} else if body.LocalIp != "" && body.LocalPort > 0 {
-		legacyAddr = net.JoinHostPort(body.LocalIp, strconv.Itoa(body.LocalPort))
+	u, err := tunnel_server.ApproveTunnelUser(id)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": true, "msg": err.Error()})
 	}
-	localHTTP := ""
-	if body.LocalHttpIp != "" && body.LocalHttpPort > 0 {
-		localHTTP = net.JoinHostPort(body.LocalHttpIp, strconv.Itoa(body.LocalHttpPort))
-	} else if legacyAddr != "" {
-		localHTTP = legacyAddr
-	}
-	localTCP := ""
-	if body.LocalTcpIp != "" && body.LocalTcpPort > 0 {
-		localTCP = net.JoinHostPort(body.LocalTcpIp, strconv.Itoa(body.LocalTcpPort))
-	} else if legacyAddr != "" {
-		localTCP = legacyAddr
-	}
-	localUDP := ""
-	if body.LocalUdpIp != "" && body.LocalUdpPort > 0 {
-		localUDP = net.JoinHostPort(body.LocalUdpIp, strconv.Itoa(body.LocalUdpPort))
-	}
-	if localHTTP == "" && localTCP == "" && localUDP == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "msg": "at least one of: LocalHttpIp+LocalHttpPort, LocalTcpIp+LocalTcpPort, LocalUdpIp+LocalUdpPort, or legacy LocalIp+LocalPort / DestinationIp+DestinationPort required"})
-	}
-	keepaliveInterval := time.Duration(body.KeepaliveIntervalSeconds) * time.Second
-	if body.KeepaliveIntervalSeconds < 0 {
-		keepaliveInterval = 0
-	}
-	cfg := client.Config{
-		ServerAddr:        daemonAddr(),
-		Token:             token,
-		Domain:            body.Domain,
-		LocalHttpAddr:     localHTTP,
-		LocalTCPAddr:      localTCP,
-		LocalUDPAddr:      localUDP,
-		SourceBindIP:      strings.TrimSpace(body.SourceBindIp),
-		HostRewrite:       strings.TrimSpace(body.HostRewrite),
-		KeepaliveInterval: keepaliveInterval,
-	}
-	// Admin/local tunnels mint a fresh token on every reconnect so they keep
-	// running past the 24h token expiry.
-	if isAdmin {
-		cfg.TokenProvider = func() (string, error) { return tunnel_server.GenerateTunnelToken(0) }
-	}
-
-	// Persist the entered settings so they survive restarts (preserve AutoStart).
-	pc := tunnel_server.FindClientConfigByDomain(body.Domain)
-	if pc == nil {
-		pc = &tunnel_server.TunnelClientConfig{Domain: body.Domain}
-	}
-	pc.DomainID = body.DomainId
-	pc.LocalHttpIp = body.LocalHttpIp
-	pc.LocalHttpPort = body.LocalHttpPort
-	pc.LocalTcpIp = body.LocalTcpIp
-	pc.LocalTcpPort = body.LocalTcpPort
-	pc.LocalUdpIp = body.LocalUdpIp
-	pc.LocalUdpPort = body.LocalUdpPort
-	pc.SourceBindIp = strings.TrimSpace(body.SourceBindIp)
-	pc.HostRewrite = strings.TrimSpace(body.HostRewrite)
-	pc.KeepaliveIntervalSeconds = body.KeepaliveIntervalSeconds
-	if err := tunnel_server.UpsertClientConfig(pc); err != nil {
-		log.Printf("tunnel_client: persist config for %s: %v", body.Domain, err)
-	}
-
-	runTunnelClient(cfg)
-	return c.Status(fiber.StatusOK).JSON(fiber.Map{
-		"error": false,
-		"msg":   nil,
-		"data":  []interface{}{},
-	})
+	return c.JSON(fiber.Map{"error": false, "data": tunnelUserToMap(u)})
 }
 
-// runTunnelClient (re)starts the reconnect loop for cfg.Domain, replacing any
-// existing runner and tracking it in activeTunnels.
-func runTunnelClient(cfg client.Config) {
-	runTunnelClientKeyed(cfg.Domain, cfg)
-}
-
-// runTunnelClientKeyed is like runTunnelClient but tracks the runner under an
-// explicit key (e.g. "agent:<baseURL>:<domain>" for remote-managed tunnels).
-func runTunnelClientKeyed(key string, cfg client.Config) {
-	if existing, ok := activeTunnels.Load(key); ok {
-		if runner, _ := existing.(*tunnelRunner); runner != nil {
-			runner.Stop()
-		}
-		activeTunnels.Delete(key)
-	}
-	// Drop any other runner already bound to this domain (e.g. a stale persisted
-	// auto-tunnel) so the new runner doesn't fight it over the single server-side
-	// binding.
-	stopRunnersForDomainExcept(cfg.Domain, key)
-	stopCh := make(chan struct{})
-	runner := &tunnelRunner{stop: stopCh, domain: cfg.Domain}
-	activeTunnels.Store(key, runner)
-	go func() {
-		_ = client.RunWithReconnect(cfg, stopCh)
-		activeTunnels.Delete(key)
-	}()
-}
-
-// clientConfigToDaemonConfig builds a client.Config from persisted settings.
-// Returns ok=false when no local target is configured. Auto-start tunnels mint a
-// fresh local/admin token on every reconnect (TokenProvider) so they never die
-// on the 24h token expiry.
-func clientConfigToDaemonConfig(pc *tunnel_server.TunnelClientConfig) (client.Config, bool) {
-	localHTTP := ""
-	if pc.LocalHttpIp != "" && pc.LocalHttpPort > 0 {
-		localHTTP = net.JoinHostPort(pc.LocalHttpIp, strconv.Itoa(pc.LocalHttpPort))
-	}
-	localTCP := ""
-	if pc.LocalTcpIp != "" && pc.LocalTcpPort > 0 {
-		localTCP = net.JoinHostPort(pc.LocalTcpIp, strconv.Itoa(pc.LocalTcpPort))
-	}
-	localUDP := ""
-	if pc.LocalUdpIp != "" && pc.LocalUdpPort > 0 {
-		localUDP = net.JoinHostPort(pc.LocalUdpIp, strconv.Itoa(pc.LocalUdpPort))
-	}
-	if localHTTP == "" && localTCP == "" && localUDP == "" {
-		return client.Config{}, false
-	}
-	keepalive := time.Duration(pc.KeepaliveIntervalSeconds) * time.Second
-	if pc.KeepaliveIntervalSeconds < 0 {
-		keepalive = 0
-	}
-	return client.Config{
-		ServerAddr:        daemonAddr(),
-		TokenProvider:     func() (string, error) { return tunnel_server.GenerateTunnelToken(0) },
-		Domain:            pc.Domain,
-		LocalHttpAddr:     localHTTP,
-		LocalTCPAddr:      localTCP,
-		LocalUDPAddr:      localUDP,
-		SourceBindIP:      strings.TrimSpace(pc.SourceBindIp),
-		HostRewrite:       strings.TrimSpace(pc.HostRewrite),
-		KeepaliveInterval: keepalive,
-	}, true
-}
-
-// StartPersistedAutoTunnels starts every saved tunnel client config flagged
-// AutoStart. Called once at boot; each tunnel mints its own token per connect.
-func StartPersistedAutoTunnels() {
-	for _, pc := range tunnel_server.AllClientConfigs() {
-		if !pc.AutoStart {
-			continue
-		}
-		cfg, ok := clientConfigToDaemonConfig(pc)
-		if !ok {
-			log.Printf("tunnel auto-start: %s has no local target, skipping", pc.Domain)
-			continue
-		}
-		log.Printf("tunnel auto-start: starting %s", pc.Domain)
-		runTunnelClient(cfg)
-	}
-}
-
-// TunnelStop accepts POST /tunnel/stop. Body: DomainId, Domain. Closes the tunnel client for that domain.
-func TunnelStop(c *fiber.Ctx) error {
-	if _, _, ok := getTunnelServerAuth(c); !ok {
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
-			"error": true,
-			"msg":   "Authorization: Bearer <token> required (tunnel token or Redock JWT)",
-		})
-	}
-	var body struct {
-		DomainId uint   `json:"DomainId"`
-		Domain   string `json:"Domain"`
-	}
-	_ = c.BodyParser(&body)
-	if body.Domain != "" {
-		if existing, ok := activeTunnels.Load(body.Domain); ok {
-			if runner, _ := existing.(*tunnelRunner); runner != nil {
-				runner.Stop()
-			}
-			activeTunnels.Delete(body.Domain)
-		}
-	}
-	return c.Status(fiber.StatusOK).JSON(fiber.Map{
-		"error": false,
-		"msg":   nil,
-		"data":  fiber.Map{},
-	})
-}
-
-// TunnelListClientConfigs accepts GET /tunnel/client-configs. Returns the saved
-// per-domain start settings (ip/port/etc) and auto-start flag so the UI can
-// pre-fill the start form and show the auto-start toggle.
-func TunnelListClientConfigs(c *fiber.Ctx) error {
-	if _, _, ok := getTunnelServerAuth(c); !ok {
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
-			"error": true,
-			"msg":   "Authorization: Bearer <token> required (tunnel token or Redock JWT)",
-		})
-	}
-	return c.Status(fiber.StatusOK).JSON(fiber.Map{
-		"error": false,
-		"data":  tunnel_server.AllClientConfigs(),
-	})
-}
-
-// TunnelSetAutoStart accepts POST /tunnel/auto-start. Body: Domain, AutoStart.
-// Persists the auto-start flag for a domain (started automatically on boot).
-func TunnelSetAutoStart(c *fiber.Ctx) error {
-	if _, _, ok := getTunnelServerAuth(c); !ok {
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
-			"error": true,
-			"msg":   "Authorization: Bearer <token> required (tunnel token or Redock JWT)",
-		})
-	}
-	var body struct {
-		Domain    string `json:"Domain"`
-		AutoStart bool   `json:"AutoStart"`
-	}
-	if err := c.BodyParser(&body); err != nil {
+// TunnelServerDisableUser blocks a tunnel user and drops their connections.
+func TunnelServerDisableUser(c *fiber.Ctx) error {
+	id, err := tunnelUserIDParam(c)
+	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "msg": err.Error()})
 	}
-	if strings.TrimSpace(body.Domain) == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "msg": "Domain required"})
+	u, err := tunnel_server.DisableTunnelUser(id)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": true, "msg": err.Error()})
 	}
-	if err := tunnel_server.SetClientConfigAutoStart(body.Domain, body.AutoStart); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "msg": err.Error()})
+	return c.JSON(fiber.Map{"error": false, "data": tunnelUserToMap(u)})
+}
+
+// TunnelServerDeleteUser deletes a tunnel user and all of their domains.
+func TunnelServerDeleteUser(c *fiber.Ctx) error {
+	id, err := tunnelUserIDParam(c)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "msg": err.Error()})
 	}
-	return c.Status(fiber.StatusOK).JSON(fiber.Map{
-		"error": false,
-		"msg":   nil,
-		"data":  fiber.Map{"Domain": body.Domain, "AutoStart": body.AutoStart},
-	})
+	if err := tunnel_server.DeleteTunnelUser(id); err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": true, "msg": err.Error()})
+	}
+	return c.JSON(fiber.Map{"error": false, "msg": "deleted"})
 }
 
 // TunnelRenew accepts POST /tunnel/renew. Body: id, domain. Re-applies all integrations for the domain (gateway routes/services with correct ports, DNS/Cloudflare A record, Let's Encrypt).
@@ -755,7 +432,7 @@ func TunnelServerListDomains(c *fiber.Ctx) error {
 		if ownerLabel == "" && d.UserID == 0 {
 			// Agent-assigned domains: show the agent (os_user@hostname) instead of "admin".
 			if ag := tunnel_server.FindAgentByAssignedDomain(d.FullDomain); ag != nil {
-				ownerLabel = ag.Label()
+				ownerLabel = ag.DisplayLabel()
 			} else {
 				ownerLabel = "admin"
 			}
@@ -825,7 +502,7 @@ func domainStatusSummary(active, started bool) string {
 // and wires up the API gateway route + Cloudflare DNS. Shared by the domain
 // create endpoint and the remote-agent assignment flow (domains are always
 // auto-generated, never typed).
-func createManagedTunnelDomain(userID uint, protocol string) (*tunnel_server.TunnelDomain, error) {
+func createManagedTunnelDomain(userID, agentID uint, protocol string, allowedIPs []string) (*tunnel_server.TunnelDomain, error) {
 	cfg := tunnel_server.GetConfig()
 	if cfg == nil {
 		return nil, fmt.Errorf("tunnel server config not loaded")
@@ -844,6 +521,8 @@ func createManagedTunnelDomain(userID uint, protocol string) (*tunnel_server.Tun
 	}
 	d := &tunnel_server.TunnelDomain{
 		UserID:     userID,
+		AgentID:    agentID,
+		AllowedIPs: allowedIPs,
 		Subdomain:  subdomain,
 		FullDomain: tunnel_server.FullDomainFor(subdomain, cfg.DomainSuffix),
 		Port:       port,
@@ -889,13 +568,7 @@ func deleteManagedTunnelDomainByFull(fullDomain string) {
 	if d == nil {
 		return
 	}
-	_ = tunnel_server.RemoveTunnelDomainFromGateway(d)
-	if d.CloudflareRecordID != "" {
-		if cfg := tunnel_server.GetConfig(); cfg != nil && cfg.CloudflareZoneID != "" {
-			_ = tunnel_server.DeleteTunnelDNSRecord(cfg.CloudflareZoneID, d.CloudflareRecordID)
-		}
-	}
-	_ = tunnel_server.DeleteDomainByID(d.ID)
+	_ = tunnel_server.DeleteDomainFully(d)
 }
 
 // TunnelServerCreateDomain creates a domain (OAuth2 Bearer = tunnel user; Redock JWT = admin, UserID 0).
@@ -907,9 +580,24 @@ func TunnelServerCreateDomain(c *fiber.Ctx) error {
 			"msg":   "Authorization: Bearer <token> required (tunnel token or Redock JWT)",
 		})
 	}
-	domainUserID := userID
+	// Domains belong to a tunnel user or to an agent assignment. An admin domain
+	// with neither owner could never be bound, so the admin makes domains
+	// through agent assignments only.
 	if isAdmin {
-		domainUserID = 0
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
+			"error": true,
+			"msg":   "admins create tunnel domains through agent assignments; log in as a tunnel user to create your own",
+		})
+	}
+	domainUserID := userID
+	if len(tunnel_server.FindDomainsByUserID(userID)) >= maxDomainsPerUser {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
+			"error": true,
+			"msg":   fmt.Sprintf("domain limit reached (%d per user)", maxDomainsPerUser),
+		})
+	}
+	if !tunnel_server.AllowDomainCreate(userID) {
+		return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"error": true, "msg": "too many domains created, try again later"})
 	}
 	type Body struct {
 		Protocol string `json:"protocol"` // optional; default "all" (HTTP+HTTPS+TCP+UDP)
@@ -921,7 +609,10 @@ func TunnelServerCreateDomain(c *fiber.Ctx) error {
 			"msg":   err.Error(),
 		})
 	}
-	d, err := createManagedTunnelDomain(domainUserID, body.Protocol)
+	if !validTunnelProtocol(body.Protocol) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "msg": "invalid protocol"})
+	}
+	d, err := createManagedTunnelDomain(domainUserID, 0, body.Protocol, nil)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": true,
@@ -978,18 +669,15 @@ func TunnelServerDeleteDomain(c *fiber.Ctx) error {
 			"msg":   "forbidden",
 		})
 	}
-
-	cfg := tunnel_server.GetConfig()
-	if cfg != nil {
-		// API Gateway: Route, Service(s), UDPRoute kaldır
-		_ = tunnel_server.RemoveTunnelDomainFromGateway(d)
-		// Cloudflare: A record sil
-		if d.CloudflareRecordID != "" && cfg.CloudflareZoneID != "" {
-			_ = tunnel_server.DeleteTunnelDNSRecord(cfg.CloudflareZoneID, d.CloudflareRecordID)
-		}
+	if d.AgentID != 0 {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+			"error": true,
+			"msg":   "this domain belongs to an agent assignment; delete the assignment instead",
+		})
 	}
 
-	if err := tunnel_server.DeleteDomainByID(uint(id)); err != nil {
+	// Closes the live tunnel, removes gateway routes and the DNS record.
+	if err := tunnel_server.DeleteDomainFully(d); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": true,
 			"msg":   err.Error(),
@@ -1784,4 +1472,24 @@ func TunnelCredentialSave(c *fiber.Ctx) error {
 		"error": false,
 		"msg":   "saved",
 	})
+}
+
+// maxDomainsPerUser caps how many domains one tunnel user may hold. Each domain
+// takes public ports, gateway routes and a DNS record on the server.
+const maxDomainsPerUser = 10
+
+// validTunnelProtocol accepts "", "all" and "+"-joined http/https/tcp/udp.
+func validTunnelProtocol(p string) bool {
+	p = strings.ToLower(strings.TrimSpace(p))
+	if p == "" || p == "all" {
+		return true
+	}
+	for _, part := range strings.Split(p, "+") {
+		switch part {
+		case "http", "https", "tcp", "udp":
+		default:
+			return false
+		}
+	}
+	return true
 }

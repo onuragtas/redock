@@ -100,9 +100,21 @@ func status(t *testing.T, app *fiber.App, path, token string, inQuery bool) int 
 
 func TestPanelAccess(t *testing.T) {
 	f := setup(t)
-	tunnelTok, err := tunnel_server.GenerateTunnelToken(f.admin) // same id as the panel admin
+	// A tunnel user whose id equals the panel admin's: its token must still not open the panel.
+	db := database.GetMemoryDB()
+	if err := memory.Register[*tunnel_server.TunnelUser](db, tunnel_server.TableTunnelUsers); err != nil {
+		t.Fatalf("register tunnel users: %v", err)
+	}
+	tu := &tunnel_server.TunnelUser{Email: "tunnel@test", Status: tunnel_server.TunnelUserActive}
+	if err := memory.Create[*tunnel_server.TunnelUser](db, tunnel_server.TableTunnelUsers, tu); err != nil {
+		t.Fatalf("create tunnel user: %v", err)
+	}
+	if tu.ID != f.admin {
+		t.Fatalf("tunnel user id %d, want the admin's %d", tu.ID, f.admin)
+	}
+	tunnelTok, err := tunnel_server.GenerateUserToken(tu)
 	if err != nil {
-		t.Fatalf("GenerateTunnelToken: %v", err)
+		t.Fatalf("GenerateUserToken: %v", err)
 	}
 
 	cases := []struct {
@@ -135,17 +147,44 @@ func TestPanelAccess(t *testing.T) {
 
 func TestTunnelTokensAreTheirOwnKind(t *testing.T) {
 	f := setup(t)
-	tok, err := tunnel_server.GenerateTunnelToken(7)
-	if err != nil {
-		t.Fatalf("GenerateTunnelToken: %v", err)
+	db := database.GetMemoryDB()
+	if err := memory.Register[*tunnel_server.TunnelUser](db, tunnel_server.TableTunnelUsers); err != nil {
+		t.Fatalf("register tunnel users: %v", err)
 	}
-	if id, err := tunnel_server.ValidateTunnelToken(tok); err != nil || id != 7 {
-		t.Fatalf("ValidateTunnelToken(tunnel token) = %d, %v; want 7, nil", id, err)
+	tu := &tunnel_server.TunnelUser{Email: "tunnel@test", Status: tunnel_server.TunnelUserActive}
+	if err := memory.Create[*tunnel_server.TunnelUser](db, tunnel_server.TableTunnelUsers, tu); err != nil {
+		t.Fatalf("create tunnel user: %v", err)
+	}
+	tok, err := tunnel_server.GenerateUserToken(tu)
+	if err != nil {
+		t.Fatalf("GenerateUserToken: %v", err)
+	}
+	if p, err := tunnel_server.ValidateTunnelToken(tok); err != nil || !p.IsUser() || p.UserID != tu.ID {
+		t.Fatalf("ValidateTunnelToken(tunnel token) = %+v, %v; want user %d", p, err, tu.ID)
 	}
 	if _, err := tunnel_server.ValidateTunnelToken(panelToken(t, f.admin)); err == nil {
 		t.Error("a panel token validated as a tunnel token")
 	}
 	if _, err := utils.VerifyAccessTokenString(tok); err == nil {
 		t.Error("a tunnel token verified as a panel token")
+	}
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	app := fiber.New()
+	middleware.FiberMiddleware(app)
+	app.Get("/", func(c *fiber.Ctx) error { return c.SendString("ok") })
+	res, err := app.Test(httptest.NewRequest("GET", "/", nil), -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for h, want := range map[string]string{
+		"X-Frame-Options":        "SAMEORIGIN",
+		"X-Content-Type-Options": "nosniff",
+		"Referrer-Policy":        "strict-origin-when-cross-origin",
+	} {
+		if got := res.Header.Get(h); got != want {
+			t.Errorf("%s = %q, want %q", h, got, want)
+		}
 	}
 }

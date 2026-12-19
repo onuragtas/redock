@@ -7,16 +7,31 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-// TunnelServerRoutes — Tünel sunucusu yönetimi. Sadece Redock JWT (admin).
-// Prefix: /api/v1/tunnel/server
+// TunnelServerRoutes — tunnel server administration: config, tunnel users
+// (approval), agents and their assignments. Panel JWT of an admin only.
+// Prefix: /api/v1/tunnel/server and /api/v1/tunnel/agents
 func TunnelServerRoutes(a *fiber.App) {
 	api := a.Group("/api/v1")
 	server := api.Group("/tunnel/server", middleware.JWTProtected(), middleware.AdminOnly())
 	server.Get("/config", controllers.TunnelServerGetConfig)
 	server.Patch("/config", controllers.TunnelServerUpdateConfig)
+	server.Get("/users", controllers.TunnelServerListUsers)
+	server.Post("/users/:id/approve", controllers.TunnelServerApproveUser)
+	server.Post("/users/:id/disable", controllers.TunnelServerDisableUser)
+	server.Delete("/users/:id", controllers.TunnelServerDeleteUser)
+
+	agents := api.Group("/tunnel/agents", middleware.JWTProtected(), middleware.AdminOnly())
+	agents.Post("/enrollments", controllers.TunnelCreateAgentEnrollment)
+	agents.Get("/", controllers.TunnelListAgents)
+	agents.Delete("/:id", controllers.TunnelDeleteAgent)
+	agents.Get("/:id/assignments", controllers.TunnelListAgentAssignments)
+	agents.Post("/:id/assignments", controllers.TunnelCreateAgentAssignment)
+	agents.Put("/:id/assignments/:asgId", controllers.TunnelUpdateAgentAssignment)
+	agents.Delete("/:id/assignments/:asgId", controllers.TunnelDeleteAgentAssignment)
 }
 
-// TunnelClientRoutes — Tünel istemcisi (federation, proxy, oturum). Sadece Redock JWT.
+// TunnelClientRoutes — this Redock as a tunnel client: federation servers,
+// proxying to them, and this device's agent enrollment. Panel JWT of an admin only.
 // Prefix: /api/v1/tunnel/client
 func TunnelClientRoutes(a *fiber.App) {
 	api := a.Group("/api/v1")
@@ -42,32 +57,30 @@ func TunnelClientRoutes(a *fiber.App) {
 	client.Post("/proxy/start", controllers.TunnelProxyStart)
 	client.Post("/proxy/stop", controllers.TunnelProxyStop)
 	client.Post("/proxy/renew", controllers.TunnelProxyRenew)
+	// This device as a remote agent (enrollment + allowed targets)
+	client.Get("/agent", controllers.TunnelLocalAgentStatus)
+	client.Post("/agent/enroll", controllers.TunnelLocalAgentEnroll)
+	client.Put("/agent/allowed-targets", controllers.TunnelLocalAgentSetTargets)
+	client.Delete("/agent", controllers.TunnelLocalAgentUnenroll)
 }
 
-// TunnelApiRoutes — Tünel API: domain listesi / oluşturma / silme, start/stop/renew.
-// Bearer = tunnel token veya Redock JWT (controller getTunnelServerAuth).
-// Prefix: /api/v1/tunnel (auth middleware yok; controller token kontrolü yapar).
+// TunnelApiRoutes — what tunnel users and agents call on the server, with no
+// panel JWT. Each handler authenticates itself:
+//   - domains/renew: tunnel user token (approved user, own domains only) or an
+//     admin's panel token
+//   - agent/*: one-time enrollment code, then agent id + secret
+//
+// There is deliberately no endpoint that makes the server itself open a tunnel.
+// Prefix: /api/v1/tunnel
 func TunnelApiRoutes(a *fiber.App) {
 	api := a.Group("/api/v1")
 	tunnel := api.Group("/tunnel")
 	tunnel.Get("/domains", controllers.TunnelServerListDomains)
 	tunnel.Post("/domains", controllers.TunnelServerCreateDomain)
 	tunnel.Delete("/domains/:id", controllers.TunnelServerDeleteDomain)
-	tunnel.Post("/start", controllers.TunnelStart)
-	tunnel.Post("/stop", controllers.TunnelStop)
 	tunnel.Post("/renew", controllers.TunnelRenew)
-	tunnel.Get("/client-configs", controllers.TunnelListClientConfigs)
-	tunnel.Post("/auto-start", controllers.TunnelSetAutoStart)
 
-	// Remote agent management (control plane).
-	// Agent-facing (auth: X-Agent-Secret or tunnel user token):
-	tunnel.Post("/agent/register", controllers.TunnelAgentRegister)
+	tunnel.Post("/agent/enroll", controllers.TunnelAgentEnroll)
+	tunnel.Post("/agent/token", controllers.TunnelAgentToken)
 	tunnel.Get("/agent/assignments", controllers.TunnelAgentAssignments)
-	// Admin-facing (auth: tunnel token or Redock JWT):
-	tunnel.Get("/agents", controllers.TunnelListAgents)
-	tunnel.Delete("/agents/:id", controllers.TunnelDeleteAgent)
-	tunnel.Get("/agents/:id/assignments", controllers.TunnelListAgentAssignments)
-	tunnel.Post("/agents/:id/assignments", controllers.TunnelCreateAgentAssignment)
-	tunnel.Put("/agents/:id/assignments/:asgId", controllers.TunnelUpdateAgentAssignment)
-	tunnel.Delete("/agents/:id/assignments/:asgId", controllers.TunnelDeleteAgentAssignment)
 }

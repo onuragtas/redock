@@ -618,14 +618,14 @@ class ApiService {
     return await this.post('/api/v1/tunnel/client/auth/prepare', { server_id: serverId, client_redirect: clientRedirect });
   }
 
+  // The server never opens a tunnel itself any more: starting one is always
+  // this device connecting out to a tunnel server.
   static async tunnelStart(data, serverId) {
-    if (serverId) return this.post('/api/v1/tunnel/client/proxy/start', { server_id: serverId, data });
-    return this.post('/api/v1/tunnel/start', data);
+    return this.post('/api/v1/tunnel/client/proxy/start', { server_id: serverId, data });
   }
 
   static async tunnelStop(data, serverId) {
-    if (serverId) return this.post('/api/v1/tunnel/client/proxy/stop', { server_id: serverId, data });
-    return this.post('/api/v1/tunnel/stop', data);
+    return this.post('/api/v1/tunnel/client/proxy/stop', { server_id: serverId, data });
   }
 
   static async tunnelRenew(data, serverId) {
@@ -633,15 +633,48 @@ class ApiService {
     return this.post('/api/v1/tunnel/renew', data);
   }
 
-  static async tunnelClientConfigs() {
-    return this.get('/api/v1/tunnel/client-configs');
-  }
 
-  static async tunnelSetAutoStart(domain, autoStart) {
-    return this.post('/api/v1/tunnel/auto-start', { Domain: domain, AutoStart: autoStart });
-  }
 
   // Remote agent management (server-side admin).
+  // Tunnel users (server side, admin): registrations wait for approval.
+  static async tunnelUsersList() {
+    return this.get('/api/v1/tunnel/server/users');
+  }
+
+  static async tunnelUserApprove(id) {
+    return this.post(`/api/v1/tunnel/server/users/${id}/approve`, {});
+  }
+
+  static async tunnelUserDisable(id) {
+    return this.post(`/api/v1/tunnel/server/users/${id}/disable`, {});
+  }
+
+  static async tunnelUserDelete(id) {
+    return this.delete(`/api/v1/tunnel/server/users/${id}`);
+  }
+
+  // One-time code an admin hands to a device so it can enroll as an agent.
+  static async tunnelAgentEnrollmentCreate(label) {
+    return this.post('/api/v1/tunnel/agents/enrollments', { label });
+  }
+
+  // This device as an agent of a tunnel server.
+  static async tunnelLocalAgentStatus() {
+    return this.get('/api/v1/tunnel/client/agent');
+  }
+
+  static async tunnelLocalAgentEnroll(data) {
+    return this.post('/api/v1/tunnel/client/agent/enroll', data);
+  }
+
+  static async tunnelLocalAgentSetTargets(allowedTargets) {
+    return this.put('/api/v1/tunnel/client/agent/allowed-targets', { allowed_targets: allowedTargets });
+  }
+
+  static async tunnelLocalAgentUnenroll() {
+    return this.delete('/api/v1/tunnel/client/agent');
+  }
+
   static async tunnelAgentsList() {
     return this.get('/api/v1/tunnel/agents');
   }
@@ -688,6 +721,64 @@ class ApiService {
 
   static async localProxyStartAll() {
     return await this.get('/api/v1/local_proxy/start_all');
+  }
+
+  static async turnStatus() { return await this.get('/api/v1/turn/status'); }
+  static async turnGetConfig() { return await this.get('/api/v1/turn/config'); }
+  static async turnUpdateConfig(data) { return await this.post('/api/v1/turn/config', data); }
+  static async turnStart() { return await this.post('/api/v1/turn/start', {}); }
+  static async turnStop() { return await this.post('/api/v1/turn/stop', {}); }
+  static async turnListApps() { return await this.get('/api/v1/turn/apps'); }
+  static async turnCreateApp(data) { return await this.post('/api/v1/turn/apps', data); }
+  static async turnUpdateApp(data) { return await this.post('/api/v1/turn/apps/update', data); }
+  static async turnRotateSecret(name) { return await this.post('/api/v1/turn/apps/rotate', { name }); }
+  static async turnDeleteApp(name) { return await this.post('/api/v1/turn/apps/delete', { name }); }
+  static async turnIssueCredentials(app, user) { return await this.post('/api/v1/turn/credentials', { app, user }); }
+  static async turnSessions() { return await this.get('/api/v1/turn/sessions'); }
+  static async turnKillSession(id, blockIP) { return await this.post('/api/v1/turn/sessions/kill', { id, block_ip: blockIP }); }
+  static async turnEvents() { return await this.get('/api/v1/turn/events'); }
+  static async turnBlocked() { return await this.get('/api/v1/turn/blocked'); }
+  static async turnUnblock(ip) { return await this.post('/api/v1/turn/blocked/unblock', { ip }); }
+
+  static async rtcListRooms() { return await this.get('/api/v1/rtc/rooms'); }
+  static async rtcSaveRoom(data) { return await this.post('/api/v1/rtc/rooms', data); }
+  static async rtcDeleteRoom(name) { return await this.post('/api/v1/rtc/rooms/delete', { name }); }
+  static async rtcInvite(data) { return await this.post('/api/v1/rtc/rooms/invite', data); }
+  static async rtcParticipants(room) { return await this.get(`/api/v1/rtc/rooms/${encodeURIComponent(room)}/participants`); }
+  static async rtcKick(data) { return await this.post('/api/v1/rtc/rooms/kick', data); }
+  static async rtcEndSession(data) { return await this.post('/api/v1/rtc/rooms/end', data); }
+  static async rtcLock(data) { return await this.post('/api/v1/rtc/rooms/lock', data); }
+  static async rtcClearChat(data) { return await this.post('/api/v1/rtc/rooms/clearchat', data); }
+  static async rtcModeratorJoin(data) { return await this.post('/api/v1/rtc/rooms/moderate', data); }
+  static async rtcAudit(room, limit) { return await this.get(`/api/v1/rtc/audit?room=${encodeURIComponent(room || '')}&limit=${limit || 200}`); }
+  static async rtcRecordings(room) { return await this.get(`/api/v1/rtc/recordings?room=${encodeURIComponent(room || '')}`); }
+  static async rtcRecord(data) { return await this.post('/api/v1/rtc/rooms/record', data); }
+  static async rtcRecordingLink(data) { return await this.post('/api/v1/rtc/recordings/link', data); }
+  static async rtcDeleteRecording(data) { return await this.post('/api/v1/rtc/recordings/delete', data); }
+  static async rtcListAPIKeys() { return await this.get('/api/v1/rtc/apikeys'); }
+  static async rtcCreateAPIKey(name) { return await this.post('/api/v1/rtc/apikeys', { name }); }
+  static async rtcDeleteAPIKey(id) { return await this.post('/api/v1/rtc/apikeys/delete', { id }); }
+
+  static async rtcPorts() { return await this.get('/api/v1/rtc/ports'); }
+
+  static async rtcStatus() {
+    return await this.get('/api/v1/rtc/status');
+  }
+
+  static async rtcGetConfig() {
+    return await this.get('/api/v1/rtc/config');
+  }
+
+  static async rtcUpdateConfig(data) {
+    return await this.post('/api/v1/rtc/config', data);
+  }
+
+  static async rtcStart() {
+    return await this.post('/api/v1/rtc/start', {});
+  }
+
+  static async rtcStop() {
+    return await this.post('/api/v1/rtc/stop', {});
   }
 
   static async onionStatus() {

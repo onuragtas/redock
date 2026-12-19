@@ -23,6 +23,7 @@ import {
   mdiMagnify,
   mdiRefresh,
   mdiServerNetwork,
+  mdiPlus,
   mdiTunnel,
   mdiViewGridOutline,
   mdiViewList
@@ -267,9 +268,69 @@ const blankAssignment = () => ({
   host_rewrite: "",
   keepalive_interval_seconds: 5,
   auto_connect: true,
-  enabled: true
+  enabled: true,
+  ttl_minutes: 60,
+  allowed_ips: ""
 });
 const assignmentForm = ref(blankAssignment());
+
+// --- Tunnel users: open registration, admin approval -----------------------
+const tunnelUsers = ref([]);
+const loadTunnelUsers = async () => {
+  try {
+    const res = await ApiService.tunnelUsersList();
+    tunnelUsers.value = res?.data?.data || [];
+  } catch (e) {
+    console.error("Failed to load tunnel users:", e);
+  }
+};
+const pendingUserCount = computed(() => tunnelUsers.value.filter((u) => u.status === "pending").length);
+const userAction = async (fn, u, confirmKey) => {
+  if (confirmKey && !confirm(t(confirmKey, { email: u.email }))) return;
+  try {
+    await fn(u.id);
+    await loadTunnelUsers();
+  } catch (e) {
+    toast.error(e.response?.data?.msg || e.message);
+  }
+};
+const userStatusClass = (status) =>
+  ({
+    active: "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300",
+    pending: "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300",
+    disabled: "bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300"
+  })[status] || "";
+
+// --- Agent enrollment: one-time code typed on the device -------------------
+const enrollment = ref(null); // { code, expires_at }
+const createEnrollment = async () => {
+  const label = prompt(t("tps.enrollLabelPrompt"), "") ?? null;
+  if (label === null) return;
+  try {
+    const res = await ApiService.tunnelAgentEnrollmentCreate(label);
+    enrollment.value = res?.data?.data || null;
+  } catch (e) {
+    toast.error(e.response?.data?.msg || e.message);
+  }
+};
+
+const splitList = (text) =>
+  (text || "")
+    .split(/[\s,]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+// Online agents by default; "offline" (pasif) and "all" on demand.
+const agentFilter = ref("online");
+const agentCounts = computed(() => {
+  const online = agents.value.filter((a) => a.online).length;
+  return { online, offline: agents.value.length - online, all: agents.value.length };
+});
+const filteredAgents = computed(() => {
+  if (agentFilter.value === "online") return agents.value.filter((a) => a.online);
+  if (agentFilter.value === "offline") return agents.value.filter((a) => !a.online);
+  return agents.value;
+});
 
 const loadAgents = async () => {
   try {
@@ -332,7 +393,10 @@ const openEditAssignment = (agentId, a) => {
     host_rewrite: a.host_rewrite || "",
     keepalive_interval_seconds: a.keepalive_interval_seconds ?? 30,
     auto_connect: !!a.auto_connect,
-    enabled: !!a.enabled
+    enabled: !!a.enabled,
+    // Empty keeps the current expiry; a number restarts the window.
+    ttl_minutes: "",
+    allowed_ips: (a.allowed_ips || []).join("\n")
   };
   isAssignmentModalActive.value = true;
 };
@@ -359,8 +423,12 @@ const saveAssignment = async () => {
       host_rewrite: (f.host_rewrite || "").trim(),
       keepalive_interval_seconds: parseInt(f.keepalive_interval_seconds) || 0,
       auto_connect: !!f.auto_connect,
-      enabled: !!f.enabled
+      enabled: !!f.enabled,
+      allowed_ips: splitList(f.allowed_ips)
     };
+    if (f.ttl_minutes !== "" && f.ttl_minutes != null) {
+      payload.ttl_minutes = parseInt(f.ttl_minutes) || 0;
+    }
     if (assignmentMode.value === "edit") {
       await ApiService.tunnelAgentAssignmentUpdate(assignmentAgentId.value, f.id, payload);
     } else {
@@ -406,6 +474,7 @@ onMounted(() => {
   loadZones();
   tunnelList();
   loadAgents();
+  loadTunnelUsers();
 });
 </script>
 
@@ -747,19 +816,111 @@ onMounted(() => {
       </div>
     </CardBox>
 
+    <!-- Tunnel users: registration is open, every account waits for approval -->
+    <CardBox>
+      <SectionTitleLineWithButton :icon="mdiServerNetwork" :title="t('tps.usersTitle')" main>
+        <div class="flex items-center gap-2">
+          <span v-if="pendingUserCount" class="px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
+            {{ t('tps.pendingCount', { n: pendingUserCount }) }}
+          </span>
+          <BaseButton :icon="mdiRefresh" color="info" small :label="t('common.refresh')" @click="loadTunnelUsers" />
+        </div>
+      </SectionTitleLineWithButton>
+      <div v-if="!tunnelUsers.length" class="text-center py-6 text-slate-500">{{ t('tps.noUsers') }}</div>
+      <table v-else class="min-w-full text-sm">
+        <thead>
+          <tr class="text-left text-slate-500">
+            <th class="py-1 pr-3">{{ t('tps.thEmail') }}</th>
+            <th class="py-1 pr-3">{{ t('tps.thStatus') }}</th>
+            <th class="py-1 pr-3">{{ t('tps.thDomains') }}</th>
+            <th class="py-1 pr-3">{{ t('tps.thRegistered') }}</th>
+            <th class="py-1 pr-3 text-right">{{ t('common.actions') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="u in tunnelUsers" :key="u.id" class="border-t border-slate-200 dark:border-slate-700">
+            <td class="py-2 pr-3 font-mono">{{ u.email }}</td>
+            <td class="py-2 pr-3">
+              <span class="px-2 py-0.5 rounded text-xs font-medium" :class="userStatusClass(u.status)">
+                {{ t('tps.userStatus.' + u.status) }}
+              </span>
+            </td>
+            <td class="py-2 pr-3">{{ u.domain_count }}</td>
+            <td class="py-2 pr-3 text-xs text-slate-500">{{ formatSeen(u.created_at) }}</td>
+            <td class="py-2 pr-3 text-right">
+              <div class="inline-flex gap-2">
+                <BaseButton
+                  v-if="u.status !== 'active'"
+                  color="success"
+                  small
+                  :label="t('tps.approve')"
+                  @click="userAction(ApiService.tunnelUserApprove.bind(ApiService), u)"
+                />
+                <BaseButton
+                  v-if="u.status === 'active'"
+                  color="warning"
+                  small
+                  :label="t('tps.disable')"
+                  @click="userAction(ApiService.tunnelUserDisable.bind(ApiService), u, 'tps.disableConfirm')"
+                />
+                <BaseButton
+                  :icon="mdiDelete"
+                  color="danger"
+                  small
+                  @click="userAction(ApiService.tunnelUserDelete.bind(ApiService), u, 'tps.deleteUserConfirm')"
+                />
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </CardBox>
+
     <!-- Remote Agents (control plane) -->
     <CardBox>
       <SectionTitleLineWithButton :icon="mdiServerNetwork" :title="t('tps.remoteAgents')" main>
-        <BaseButton :icon="mdiRefresh" color="info" small :label="t('common.refresh')" @click="loadAgents" />
+        <div class="flex items-center gap-2">
+          <div class="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden text-sm" role="group">
+            <button
+              v-for="f in ['online', 'offline', 'all']"
+              :key="f"
+              type="button"
+              :aria-pressed="agentFilter === f"
+              :class="[
+                'px-3 py-1.5 transition-colors',
+                agentFilter === f
+                  ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800',
+              ]"
+              @click="agentFilter = f"
+            >
+              {{ t('tps.agentFilter.' + f) }} <span class="opacity-60">{{ agentCounts[f] }}</span>
+            </button>
+          </div>
+          <BaseButton :icon="mdiPlus" color="success" small :label="t('tps.addAgent')" @click="createEnrollment" />
+          <BaseButton :icon="mdiRefresh" color="info" small :label="t('common.refresh')" @click="loadAgents" />
+        </div>
       </SectionTitleLineWithButton>
 
-      <div v-if="agents.length === 0" class="text-center py-10 text-slate-500">
-        {{ t('tps.noAgents') }}
+      <div v-if="enrollment" class="mb-4 rounded-lg border border-green-300 dark:border-green-700 bg-green-50 dark:bg-green-900/20 p-4">
+        <p class="text-sm mb-2">{{ t('tps.enrollCodeHint') }}</p>
+        <div class="flex items-center gap-2">
+          <code class="text-lg font-mono tracking-wider bg-white dark:bg-slate-800 px-3 py-1 rounded">{{ enrollment.code }}</code>
+          <BaseButton :icon="mdiContentCopy" color="lightDark" small @click="copyConnection(enrollment.code)" />
+        </div>
+        <p class="text-xs text-slate-500 mt-2">{{ t('tps.enrollCodeExpires', { at: formatSeen(enrollment.expires_at) }) }}</p>
+      </div>
+
+      <div v-if="!filteredAgents.length" class="text-center py-10 text-slate-500">
+        {{ t('tps.agentFilterEmpty.' + agentFilter) }}
+        <button type="button" class="ml-1 underline text-slate-700 dark:text-slate-300" @click="agentFilter = 'all'">
+          {{ t('tps.showAllAgents') }}
+        </button>
       </div>
 
       <div v-else class="space-y-3">
         <div
-          v-for="agent in agents"
+          v-for="agent in filteredAgents"
           :key="agent.id"
           class="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden"
         >
@@ -802,6 +963,7 @@ onMounted(() => {
                   <th class="py-1 pr-3">{{ t('tps.thDomain') }}</th>
                   <th class="py-1 pr-3">{{ t('tps.thTarget') }}</th>
                   <th class="py-1 pr-3">{{ t('tps.thAuto') }}</th>
+                  <th class="py-1 pr-3">{{ t('tps.thExpires') }}</th>
                   <th class="py-1 pr-3 text-right">{{ t('common.actions') }}</th>
                 </tr>
               </thead>
@@ -822,6 +984,10 @@ onMounted(() => {
                     >
                       {{ a.auto_connect ? "ON" : "OFF" }}
                     </button>
+                  </td>
+                  <td class="py-2 pr-3 text-xs text-slate-500">
+                    {{ a.expires_at ? formatSeen(a.expires_at) : t('tps.noExpiry') }}
+                    <div v-if="(a.allowed_ips || []).length" class="font-mono">{{ a.allowed_ips.join(', ') }}</div>
                   </td>
                   <td class="py-2 pr-3 text-right">
                     <div class="inline-flex gap-2">
@@ -887,6 +1053,14 @@ onMounted(() => {
       <FormField :label="t('tps.hostRewrite')">
         <FormControl v-model="assignmentForm.host_rewrite" :placeholder="t('tps.hostRewritePlaceholder')" />
       </FormField>
+      <div class="grid grid-cols-2 gap-3">
+        <FormField :label="t('tps.ttlMinutes')" :help="assignmentMode === 'edit' ? t('tps.ttlEditHelp') : t('tps.ttlHelp')">
+          <FormControl v-model="assignmentForm.ttl_minutes" type="number" placeholder="60" />
+        </FormField>
+        <FormField :label="t('tps.allowedIps')" :help="t('tps.allowedIpsHelp')">
+          <FormControl v-model="assignmentForm.allowed_ips" type="textarea" placeholder="203.0.113.7&#10;198.51.100.0/24" />
+        </FormField>
+      </div>
       <label class="inline-flex items-center gap-2 cursor-pointer">
         <input v-model="assignmentForm.auto_connect" type="checkbox" class="form-checkbox" />
         <span class="text-sm">{{ t('tps.autoConnect') }}</span>

@@ -30,11 +30,7 @@ func CleanupUnusedDomains() {
 		}
 	}
 	for _, d := range toDelete {
-		if cfg.CloudflareZoneID != "" && d.CloudflareRecordID != "" {
-			_ = DeleteTunnelDNSRecord(cfg.CloudflareZoneID, d.CloudflareRecordID)
-		}
-		_ = RemoveTunnelDomainFromGateway(d)
-		if err := DeleteDomainByID(d.ID); err != nil {
+		if err := DeleteDomainFully(d); err != nil {
 			log.Printf("tunnel_server: cleanup delete domain %s: %v", d.FullDomain, err)
 		} else {
 			log.Printf("tunnel_server: cleanup deleted unused domain %s (last used before %s)", d.FullDomain, cutoff.Format(time.RFC3339))
@@ -98,5 +94,15 @@ func RunCleanupLoop() {
 	defer ticker.Stop()
 	for range ticker.C {
 		CleanupUnusedDomains()
+	}
+}
+
+// RunAssignmentExpiryLoop closes agent tunnels whose open window has ended.
+// Checked often, since an expired port should not stay open for long.
+func RunAssignmentExpiryLoop() {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for range ticker.C {
+		ExpireAssignments()
 	}
 }

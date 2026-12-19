@@ -47,6 +47,10 @@ func (g *Gateway) runTCPRoute(route TCPRoute, stopChan <-chan struct{}) {
 			log.Printf("API Gateway TCP: route %s accept: %v", route.ID, err)
 			continue
 		}
+		if !clientIPAllowed(route.AllowedClientIPs, remoteIP(clientConn.RemoteAddr())) {
+			_ = clientConn.Close()
+			continue
+		}
 		go g.proxyTCPConnection(route.ID, clientConn, backendAddr)
 	}
 }

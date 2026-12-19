@@ -3,6 +3,7 @@ package tunnel_server
 import (
 	"fmt"
 	"log"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -89,8 +90,9 @@ func AddTunnelDomainToGateway(d *TunnelDomain) error {
 			Paths:       []string{"/"},
 			Priority:    100,
 			StripPath:   false,
-			LetsEncrypt: true,
-			Enabled:     true,
+			LetsEncrypt:      true,
+			AllowedClientIPs: append([]string(nil), d.AllowedIPs...),
+			Enabled:          true,
 		}
 		cfg.Services = append(cfg.Services, svc)
 		cfg.Upstreams = append(cfg.Upstreams, upstream)
@@ -112,11 +114,12 @@ func AddTunnelDomainToGateway(d *TunnelDomain) error {
 			Enabled:  true,
 		}
 		tcpRoute := api_gateway.TCPRoute{
-			ID:         gatewayTCPRoutePrefix + idStr,
-			Name:       "tunnel:" + d.FullDomain,
-			ListenPort: d.Port,
-			ServiceID:  tcpSvc.ID,
-			Enabled:    true,
+			ID:               gatewayTCPRoutePrefix + idStr,
+			Name:             "tunnel:" + d.FullDomain,
+			ListenPort:       d.Port,
+			ServiceID:        tcpSvc.ID,
+			AllowedClientIPs: append([]string(nil), d.AllowedIPs...),
+			Enabled:          true,
 		}
 		cfg.Services = append(cfg.Services, tcpSvc)
 		cfg.TCPRoutes = append(cfg.TCPRoutes, tcpRoute)
@@ -136,11 +139,12 @@ func AddTunnelDomainToGateway(d *TunnelDomain) error {
 			Enabled:  true,
 		}
 		udpRoute := api_gateway.UDPRoute{
-			ID:         gatewayUDPRoutePrefix + idStr,
-			Name:       "tunnel:" + d.FullDomain,
-			ListenPort: d.Port,
-			ServiceID:  udpSvc.ID,
-			Enabled:    true,
+			ID:               gatewayUDPRoutePrefix + idStr,
+			Name:             "tunnel:" + d.FullDomain,
+			ListenPort:       d.Port,
+			ServiceID:        udpSvc.ID,
+			AllowedClientIPs: append([]string(nil), d.AllowedIPs...),
+			Enabled:          true,
 		}
 		cfg.Services = append(cfg.Services, udpSvc)
 		cfg.UDPRoutes = append(cfg.UDPRoutes, udpRoute)
@@ -342,4 +346,59 @@ func RefreshTunnelDomainIntegrations(d *TunnelDomain) error {
 		return fmt.Errorf("update domain: %w", err)
 	}
 	return nil
+}
+
+// NormalizeAllowedIPs validates an IP/CIDR allowlist and returns it cleaned up.
+// Any entry that is not an IP or CIDR is an error: a mistyped allowlist must be
+// fixed, not silently dropped.
+func NormalizeAllowedIPs(list []string) ([]string, error) {
+	out := make([]string, 0, len(list))
+	seen := map[string]bool{}
+	for _, raw := range list {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		var norm string
+		if ip := net.ParseIP(raw); ip != nil {
+			norm = ip.String()
+		} else if _, n, err := net.ParseCIDR(raw); err == nil {
+			norm = n.String()
+		} else {
+			return nil, fmt.Errorf("%q is not an IP address or CIDR", raw)
+		}
+		if !seen[norm] {
+			seen[norm] = true
+			out = append(out, norm)
+		}
+	}
+	if len(out) > 64 {
+		return nil, fmt.Errorf("at most 64 allowed IP entries")
+	}
+	return out, nil
+}
+
+// SetTunnelDomainAllowedIPs stores the allowlist on the domain and re-applies
+// its gateway routes so the change takes effect.
+func SetTunnelDomainAllowedIPs(d *TunnelDomain, ips []string) error {
+	if sameStrings(d.AllowedIPs, ips) {
+		return nil
+	}
+	d.AllowedIPs = ips
+	if err := UpdateDomain(d); err != nil {
+		return err
+	}
+	return RefreshTunnelDomainIntegrations(d)
+}
+
+func sameStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
