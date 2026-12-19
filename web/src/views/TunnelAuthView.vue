@@ -15,6 +15,7 @@ const router = useRouter();
 const mode = ref("login"); // "login" | "register"
 const loading = ref(false);
 const errorMsg = ref("");
+const infoMsg = ref("");
 const credentials = ref({ email: "", password: "" });
 
 const state = computed(() => {
@@ -70,16 +71,20 @@ const goBack = () => {
 const submit = async () => {
   if (!isValid.value || !baseUrl.value) return;
   errorMsg.value = "";
+  infoMsg.value = "";
   loading.value = true;
   try {
     let token;
     if (mode.value === "register") {
-      const res = await ApiService.tunnelRegisterExternal(
+      await ApiService.tunnelRegisterExternal(
         baseUrl.value,
         credentials.value.email,
         credentials.value.password
       );
-      token = res?.data?.data?.token ?? res?.data?.token;
+      // Registrations wait for an administrator's approval; no token yet.
+      mode.value = "login";
+      infoMsg.value = t("ta.registrationPending");
+      return;
     } else {
       const res = await ApiService.tunnelLoginExternal(
         baseUrl.value,
@@ -197,6 +202,9 @@ onMounted(() => {
               />
             </FormField>
 
+            <div v-if="infoMsg" class="rounded-lg bg-blue-50 dark:bg-blue-900/20 p-3">
+              <p class="text-sm text-blue-700 dark:text-blue-300">{{ infoMsg }}</p>
+            </div>
             <div v-if="errorMsg" class="rounded-lg bg-red-50 dark:bg-red-900/20 p-3">
               <p class="text-sm text-red-700 dark:text-red-300">{{ errorMsg }}</p>
             </div>

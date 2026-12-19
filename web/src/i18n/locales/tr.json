@@ -693,7 +693,34 @@
       "offline": "Pasif agent yok.",
       "all": "Agent yok."
     },
-    "showAllAgents": "Tümünü göster"
+    "showAllAgents": "Tümünü göster",
+    "usersTitle": "Tünel kullanıcıları",
+    "pendingCount": "{n} onay bekliyor",
+    "noUsers": "Henüz kayıt olan yok.",
+    "thEmail": "E-posta",
+    "thStatus": "Durum",
+    "thDomains": "Domain",
+    "thRegistered": "Kayıt",
+    "userStatus": {
+      "pending": "Onay bekliyor",
+      "active": "Aktif",
+      "disabled": "Kapalı"
+    },
+    "approve": "Onayla",
+    "disable": "Kapat",
+    "disableConfirm": "{email} kapatılsın mı? Tünelleri kapanır, token'ları geçersiz olur.",
+    "deleteUserConfirm": "{email} ve tüm domainleri silinsin mi?",
+    "addAgent": "Cihaz ekle",
+    "enrollLabelPrompt": "Cihaz için bir ad (isteğe bağlı):",
+    "enrollCodeHint": "Bu kodu cihazda Tünel İstemcisi → Uzak agent bölümüne girin. Bir kez çalışır.",
+    "enrollCodeExpires": "Son geçerlilik: {at}",
+    "thExpires": "Bitiş",
+    "noExpiry": "süresiz",
+    "ttlMinutes": "Açık kalma süresi (dakika)",
+    "ttlHelp": "Port bu süre sonunda kendiliğinden kapanır. 0 = siz kapatana kadar (en fazla 7 gün).",
+    "ttlEditHelp": "Boş bırakırsanız mevcut bitiş korunur; sayı girerseniz süre yeniden başlar.",
+    "allowedIps": "İzin verilen istemci IP'leri",
+    "allowedIpsHelp": "Public porta sadece bu IP/CIDR'lar ulaşabilir. Boş = herkes."
   },
   "tpc": {
     "title": "Tünel Proxy İstemci",
@@ -772,7 +799,23 @@
     "autoStartDisabled": "Otomatik başlatma kapalı: {domain}",
     "autoStartUpdateFailed": "Otomatik başlatma güncellenemedi: ",
     "fillTarget": "En az bir hedef doldurun: HTTP, TCP veya UDP (IP + Port)",
-    "authStartFailed": "Kimlik doğrulama başlatılamadı. Tekrar deneyin."
+    "authStartFailed": "Kimlik doğrulama başlatılamadı. Tekrar deneyin.",
+    "registrationPending": "Kayıt alındı. Yönetici onayladıktan sonra giriş yapabilirsiniz.",
+    "agentTitle": "Uzak agent (bu cihaz)",
+    "agentHelp": "Bir tünel sunucusunun bu cihazın seçili portlarını açmasına izin verin. Sunucu sadece aşağıda listelediğiniz hedefleri açabilir; başka bir istek burada reddedilir.",
+    "agentServerUrl": "Tünel sunucu adresi (https)",
+    "agentCode": "Kayıt kodu",
+    "agentCodeHelp": "Tünel sunucusunun yönetim panelinden alınan tek kullanımlık kod (10 dakika geçerli).",
+    "agentAllowedTargets": "İzin verilen hedefler",
+    "agentAllowedTargetsHelp": "Her satıra bir tane: ip:port, ya da o adresin tüm portları için ip:*. Boşsa hiçbir şey açılamaz.",
+    "agentEnroll": "Kaydol",
+    "agentEnrollFill": "https ile başlayan sunucu adresini ve kayıt kodunu girin.",
+    "agentEnrolled": "Bu cihaz artık bir agent.",
+    "agentEnrolledAt": "Kayıtlı sunucu:",
+    "agentOpenTunnels": "Açık tüneller:",
+    "agentTargetsSaved": "İzin verilen hedefler kaydedildi.",
+    "agentUnenroll": "Sunucudan ayrıl",
+    "agentUnenrollConfirm": "Tüm agent tünelleri kapatılıp bu sunucu unutulsun mu?"
   },
   "cf": {
     "title": "Cloudflare Yönetimi",
@@ -1958,7 +2001,8 @@
     "invalidState": "Geçersiz state veya base_url.",
     "loginFailed": "Giriş veya kayıt başarısız.",
     "stateRequired": "state gerekli. Tünel Proxy İstemci sayfasından Bağlan'ı kullanın.",
-    "baseUrlRequired": "base_url gerekli."
+    "baseUrlRequired": "base_url gerekli.",
+    "registrationPending": "Kayıt alındı. Yönetici onayladıktan sonra giriş yapabilirsiniz."
   },
   "attach": {
     "title": "Shell'e Bağlan"

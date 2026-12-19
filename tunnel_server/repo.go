@@ -106,9 +106,13 @@ func FindTunnelUserByID(id uint) (*TunnelUser, error) {
 
 // FindTunnelUserByEmail finds a TunnelUser by email.
 func FindTunnelUserByEmail(email string) *TunnelUser {
+	email = normalizeEmail(email)
+	if email == "" {
+		return nil
+	}
 	all := memory.FindAll[*TunnelUser](GetDB(), TableTunnelUsers)
 	for _, u := range all {
-		if u.Email == email {
+		if normalizeEmail(u.Email) == email {
 			return u
 		}
 	}

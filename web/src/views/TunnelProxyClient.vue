@@ -31,7 +31,6 @@ import {
   mdiMagnify,
   mdiPlay,
   mdiPlus,
-  mdiRefreshAuto,
   mdiRefresh,
   mdiServer,
   mdiStop,
@@ -202,16 +201,10 @@ const registerSubmit = async () => {
       credentials.value.email,
       credentials.value.password
     );
-    if (response?.data?.data?.token) {
-      ApiService.setTunnelToken(response.data.data.token);
-    }
-    if (
-      !response?.data?.error &&
-      (response?.data?.data?.token || response?.data?.data)
-    ) {
-      login.value = true;
+    if (!response?.data?.error) {
+      // Registrations wait for an administrator's approval; no token yet.
       isRegisterModalActive.value = false;
-      await tunnelList();
+      toast.info(t("tpc.registrationPending"));
     } else {
       toast.error(response?.data?.msg || t("tpc.registrationFailed"));
       isRegisterModalActive.value = false;
@@ -256,20 +249,6 @@ const tunnelList = async () => {
     const response = await ApiService.tunnelDomainsList(selectedServerId.value);
     const data = response?.data?.data || [];
 
-    // Saved start settings + auto-start flag (local daemon only).
-    const cfgMap = {};
-    if (!selectedServerId.value) {
-      try {
-        const cfgRes = await ApiService.tunnelClientConfigs();
-        for (const cfg of cfgRes?.data?.data || []) {
-          if (cfg?.domain) cfgMap[cfg.domain] = cfg;
-        }
-      } catch (e) {
-        console.error("Failed to load tunnel client configs:", e);
-      }
-    }
-    clientConfigs.value = cfgMap;
-
     proxies.value = data.map((d) => {
       const domain = d.full_domain || d.subdomain;
       return {
@@ -278,7 +257,6 @@ const tunnelList = async () => {
         port: d.port,
         protocol: d.protocol || "all",
         started: !!d.started,
-        autoStart: !!cfgMap[domain]?.auto_start,
         created_at: d.created_at,
         UpdatedAt: d.updated_at || d.created_at
       };
@@ -342,21 +320,6 @@ const startModal = (data) => {
     };
   }
   isStartModalActive.value = true;
-};
-
-const toggleAutoStart = async (item) => {
-  const next = !item.autoStart;
-  try {
-    await ApiService.tunnelSetAutoStart(item.domain, next);
-    item.autoStart = next;
-    if (clientConfigs.value[item.domain]) {
-      clientConfigs.value[item.domain].auto_start = next;
-    }
-    toast.success(next ? t("tpc.autoStartEnabled", { domain: item.domain }) : t("tpc.autoStartDisabled", { domain: item.domain }));
-  } catch (error) {
-    console.error("Failed to toggle auto-start:", error);
-    toast.error(t("tpc.autoStartUpdateFailed") + (error.response?.data?.msg || error.message));
-  }
 };
 
 const startSubmit = async () => {
@@ -553,12 +516,15 @@ const externalLoginSubmit = async () => {
   try {
     let token;
     if (externalAuthMode.value === "register") {
-      const res = await ApiService.tunnelRegisterExternal(
+      await ApiService.tunnelRegisterExternal(
         effectiveBaseUrl,
         credentials.value.email,
         credentials.value.password
       );
-      token = res?.data?.data?.token;
+      // Registrations wait for approval: switch to login and say so.
+      externalAuthMode.value = "login";
+      externalAuthError.value = t("tpc.registrationPending");
+      return;
     } else {
       const res = await ApiService.tunnelLoginExternal(
         effectiveBaseUrl,
@@ -634,7 +600,81 @@ watch(selectedServerId, async (newId) => {
   }
 });
 
+// --- This device as an agent of a tunnel server ---------------------------
+// The server can only ask this device to open targets listed here; anything
+// else it asks for is refused on the device.
+const localAgent = ref({ enrolled: false, allowed_targets: [], open_tunnels: [] });
+const agentEnrollForm = ref({ server_url: "", code: "", allowed_targets: "" });
+const agentTargetsText = ref("");
+const agentBusy = ref(false);
+
+const splitTargets = (text) =>
+  (text || "")
+    .split(/[\s,]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+const loadLocalAgent = async () => {
+  try {
+    const res = await ApiService.tunnelLocalAgentStatus();
+    localAgent.value = res?.data?.data || { enrolled: false, allowed_targets: [], open_tunnels: [] };
+    agentTargetsText.value = (localAgent.value.allowed_targets || []).join("\n");
+  } catch (e) {
+    console.error("Failed to load agent status:", e);
+  }
+};
+
+const enrollLocalAgent = async () => {
+  const f = agentEnrollForm.value;
+  if (!f.server_url.trim().startsWith("https://") || !f.code.trim()) {
+    toast.warning(t("tpc.agentEnrollFill"));
+    return;
+  }
+  agentBusy.value = true;
+  try {
+    await ApiService.tunnelLocalAgentEnroll({
+      server_url: f.server_url.trim(),
+      code: f.code.trim(),
+      allowed_targets: splitTargets(f.allowed_targets)
+    });
+    agentEnrollForm.value = { server_url: "", code: "", allowed_targets: "" };
+    toast.success(t("tpc.agentEnrolled"));
+    await loadLocalAgent();
+  } catch (e) {
+    toast.error(e?.response?.data?.msg || e.message);
+  } finally {
+    agentBusy.value = false;
+  }
+};
+
+const saveAgentTargets = async () => {
+  agentBusy.value = true;
+  try {
+    await ApiService.tunnelLocalAgentSetTargets(splitTargets(agentTargetsText.value));
+    toast.success(t("tpc.agentTargetsSaved"));
+    await loadLocalAgent();
+  } catch (e) {
+    toast.error(e?.response?.data?.msg || e.message);
+  } finally {
+    agentBusy.value = false;
+  }
+};
+
+const unenrollLocalAgent = async () => {
+  if (!confirm(t("tpc.agentUnenrollConfirm"))) return;
+  agentBusy.value = true;
+  try {
+    await ApiService.tunnelLocalAgentUnenroll();
+    await loadLocalAgent();
+  } catch (e) {
+    toast.error(e?.response?.data?.msg || e.message);
+  } finally {
+    agentBusy.value = false;
+  }
+};
+
 onMounted(async () => {
+  loadLocalAgent();
   await loadServers();
 
   const q = route.query;
@@ -1042,14 +1082,6 @@ onMounted(async () => {
           </div>
           <div class="mt-6 flex flex-wrap items-center justify-end gap-2">
             <BaseButton
-              v-if="!selectedServerId"
-              :icon="mdiRefreshAuto"
-              :color="tunnel.autoStart ? 'success' : 'lightDark'"
-              small
-              :title="tunnel.autoStart ? t('tpc.autoStartOn') : t('tpc.autoStartOff')"
-              @click="toggleAutoStart(tunnel)"
-            />
-            <BaseButton
               :icon="tunnel.started ? mdiStop : mdiPlay"
               :color="tunnel.started ? 'danger' : 'success'"
               small
@@ -1107,6 +1139,43 @@ onMounted(async () => {
             :disabled="currentPage === totalPages"
             @click="nextPage"
           />
+        </div>
+      </div>
+    </CardBox>
+
+    <!-- This device as a remote agent of a tunnel server -->
+    <CardBox v-if="ApiService.getJWT()">
+      <SectionTitleLineWithButton :icon="mdiConnection" :title="t('tpc.agentTitle')" main />
+      <p class="text-sm text-slate-500 dark:text-slate-400 mb-4">{{ t('tpc.agentHelp') }}</p>
+
+      <div v-if="!localAgent.enrolled" class="space-y-3 max-w-xl">
+        <FormField :label="t('tpc.agentServerUrl')">
+          <FormControl v-model="agentEnrollForm.server_url" placeholder="https://tunnel.example.com" />
+        </FormField>
+        <FormField :label="t('tpc.agentCode')" :help="t('tpc.agentCodeHelp')">
+          <FormControl v-model="agentEnrollForm.code" placeholder="ABCD-EFGH" />
+        </FormField>
+        <FormField :label="t('tpc.agentAllowedTargets')" :help="t('tpc.agentAllowedTargetsHelp')">
+          <FormControl v-model="agentEnrollForm.allowed_targets" type="textarea" placeholder="127.0.0.1:22&#10;192.168.1.20:80" />
+        </FormField>
+        <BaseButton :label="t('tpc.agentEnroll')" color="info" :disabled="agentBusy" @click="enrollLocalAgent" />
+      </div>
+
+      <div v-else class="space-y-3 max-w-xl">
+        <p class="text-sm">
+          {{ t('tpc.agentEnrolledAt') }} <span class="font-mono">{{ localAgent.server_url }}</span>
+          <span class="text-slate-400">(#{{ localAgent.agent_id }})</span>
+        </p>
+        <p v-if="(localAgent.open_tunnels || []).length" class="text-sm">
+          {{ t('tpc.agentOpenTunnels') }}
+          <span class="font-mono">{{ localAgent.open_tunnels.join(', ') }}</span>
+        </p>
+        <FormField :label="t('tpc.agentAllowedTargets')" :help="t('tpc.agentAllowedTargetsHelp')">
+          <FormControl v-model="agentTargetsText" type="textarea" />
+        </FormField>
+        <div class="flex gap-2">
+          <BaseButton :label="t('common.save')" color="info" :disabled="agentBusy" @click="saveAgentTargets" />
+          <BaseButton :label="t('tpc.agentUnenroll')" color="danger" outline :disabled="agentBusy" @click="unenrollLocalAgent" />
         </div>
       </div>
     </CardBox>

@@ -1100,6 +1100,15 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Client IP allowlist (e.g. a tunnel port opened only for its owner).
+	if !clientIPAllowed(route.AllowedClientIPs, clientIP) {
+		g.recordError()
+		statusCode = http.StatusForbidden
+		writeGatewayError(lw, grpcReq, statusCode, "Forbidden")
+		g.logRequest(r, clientIP, statusCode, startTime, routeID, routeName, upstreamID, "", "", routeObservability, "client ip not allowed", requestBodyInfo(), lw.LogInfo())
+		return
+	}
+
 	// Check authentication if required
 	if route.AuthRequired {
 		allowed, challenge := g.checkAuth(r, route)

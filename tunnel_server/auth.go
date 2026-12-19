@@ -15,6 +15,40 @@ import (
 // tunnelIssuer is the "iss" of tunnel tokens; anything else is not one.
 const tunnelIssuer = "tunnel"
 
+// Kinds of tunnel token. A user token belongs to an approved tunnel user and
+// reaches only that user's domains; an agent token belongs to one enrolled
+// agent and reaches only the domains assigned to it. There is no token that
+// stands for "admin": the panel admin uses the panel's own token.
+const (
+	PrincipalUser  = "user"
+	PrincipalAgent = "agent"
+)
+
+const (
+	userTokenTTL  = 24 * time.Hour
+	agentTokenTTL = time.Hour
+)
+
+// Principal is who a valid tunnel token speaks for.
+type Principal struct {
+	Kind    string
+	UserID  uint // Kind == PrincipalUser
+	AgentID uint // Kind == PrincipalAgent
+}
+
+// IsUser reports whether p is an approved tunnel user.
+func (p Principal) IsUser() bool { return p.Kind == PrincipalUser && p.UserID != 0 }
+
+// IsAgent reports whether p is an enrolled agent.
+func (p Principal) IsAgent() bool { return p.Kind == PrincipalAgent && p.AgentID != 0 }
+
+func (p Principal) String() string {
+	if p.IsAgent() {
+		return "agent:" + strconv.FormatUint(uint64(p.AgentID), 10)
+	}
+	return "user:" + strconv.FormatUint(uint64(p.UserID), 10)
+}
+
 // getTunnelJWTSecret is a key of its own for tunnel tokens, derived one-way from the panel's JWT secret.
 // Tunnel tokens used to be signed with the panel key itself, so a tunnel account's token passed the panel's
 // JWT check (2026-11-21); with separate keys neither kind of token verifies as the other.
@@ -24,77 +58,87 @@ func getTunnelJWTSecret() []byte {
 	return m.Sum(nil)
 }
 
-const accessTokenExpire = 24 * time.Hour
-
-// GenerateTunnelToken generates a JWT access token for a tunnel user (ID).
-func GenerateTunnelToken(tunnelUserID uint) (string, error) {
+func signTunnelToken(kind string, id uint, version int, ttl time.Duration) (string, error) {
 	claims := jwt.MapClaims{
-		"iss": tunnelIssuer,
-		"id":  strconv.FormatUint(uint64(tunnelUserID), 10),
-		"exp": time.Now().Add(accessTokenExpire).Unix(),
+		"iss":  tunnelIssuer,
+		"kind": kind,
+		"id":   strconv.FormatUint(uint64(id), 10),
+		"tv":   version,
+		"exp":  time.Now().Add(ttl).Unix(),
 	}
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString(getTunnelJWTSecret())
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(getTunnelJWTSecret())
 }
 
-// ValidateTunnelToken parses and validates the JWT; returns tunnel user ID.
-// Used by daemon to accept tunnel connections and by API to authorize create_domain etc.
-func ValidateTunnelToken(accessToken string) (tunnelUserID uint, err error) {
+// GenerateUserToken issues a token for an active tunnel user.
+func GenerateUserToken(u *TunnelUser) (string, error) {
+	if u == nil || u.ID == 0 || u.EffectiveStatus() != TunnelUserActive {
+		return "", fmt.Errorf("user is not active")
+	}
+	return signTunnelToken(PrincipalUser, u.ID, u.TokenVersion, userTokenTTL)
+}
+
+// GenerateAgentToken issues a daemon token for an enrolled, non-revoked agent.
+func GenerateAgentToken(a *TunnelAgent) (string, error) {
+	if a == nil || a.ID == 0 || a.Revoked {
+		return "", fmt.Errorf("agent is not enrolled")
+	}
+	return signTunnelToken(PrincipalAgent, a.ID, a.TokenVersion, agentTokenTTL)
+}
+
+// ValidateTunnelToken checks the signature and expiry and then that the
+// principal still exists and is allowed in right now: a disabled or deleted
+// user, or a revoked agent, is refused even with an unexpired token.
+// Tokens issued before principals existed (no "kind" claim, or id 0, which
+// once meant "admin") are refused.
+func ValidateTunnelToken(accessToken string) (Principal, error) {
 	token, err := jwt.Parse(accessToken, func(t *jwt.Token) (interface{}, error) {
 		return getTunnelJWTSecret(), nil
 	}, jwt.WithValidMethods([]string{"HS256"}))
 	if err != nil {
-		return 0, fmt.Errorf("invalid token: %w", err)
+		return Principal{}, fmt.Errorf("invalid token: %w", err)
 	}
 	claims, ok := token.Claims.(jwt.MapClaims)
 	if !ok || !token.Valid {
-		return 0, fmt.Errorf("invalid token claims")
+		return Principal{}, fmt.Errorf("invalid token claims")
 	}
-	// Only tunnel tokens: a panel token ("iss": "redock") is rejected here, so the API can treat it as admin.
+	// Only tunnel tokens: a panel token ("iss": "redock") is rejected here.
 	if iss, _ := claims["iss"].(string); iss != tunnelIssuer {
-		return 0, fmt.Errorf("not a tunnel token")
+		return Principal{}, fmt.Errorf("not a tunnel token")
 	}
-	idStr, ok := claims["id"].(string)
-	if !ok || idStr == "" {
-		return 0, fmt.Errorf("missing id in token")
+	idStr, _ := claims["id"].(string)
+	id, err := strconv.ParseUint(idStr, 10, 32)
+	if err != nil || id == 0 {
+		return Principal{}, fmt.Errorf("invalid id in token")
 	}
-	var id uint64
-	_, err = fmt.Sscanf(idStr, "%d", &id)
-	if err != nil {
-		return 0, fmt.Errorf("invalid id in token: %w", err)
+	tvFloat, ok := claims["tv"].(float64)
+	if !ok {
+		return Principal{}, fmt.Errorf("missing token version")
 	}
-	return uint(id), nil
-}
+	version := int(tvFloat)
 
-// RegisterTunnelUser creates a new tunnel user and returns an access token.
-func RegisterTunnelUser(email, password string) (accessToken string, err error) {
-	if email == "" || password == "" {
-		return "", fmt.Errorf("email and password required")
+	switch kind, _ := claims["kind"].(string); kind {
+	case PrincipalUser:
+		u, err := FindTunnelUserByID(uint(id))
+		if err != nil || u == nil {
+			return Principal{}, fmt.Errorf("unknown user")
+		}
+		if u.EffectiveStatus() != TunnelUserActive {
+			return Principal{}, fmt.Errorf("user is not active")
+		}
+		if u.TokenVersion != version {
+			return Principal{}, fmt.Errorf("token revoked")
+		}
+		return Principal{Kind: PrincipalUser, UserID: u.ID}, nil
+	case PrincipalAgent:
+		a, err := FindAgentByID(uint(id))
+		if err != nil || a == nil || a.Revoked {
+			return Principal{}, fmt.Errorf("unknown agent")
+		}
+		if a.TokenVersion != version {
+			return Principal{}, fmt.Errorf("token revoked")
+		}
+		return Principal{Kind: PrincipalAgent, AgentID: a.ID}, nil
+	default:
+		return Principal{}, fmt.Errorf("unsupported token kind")
 	}
-	if FindTunnelUserByEmail(email) != nil {
-		return "", fmt.Errorf("email already registered")
-	}
-	u := &TunnelUser{
-		Email:        email,
-		PasswordHash: utils.GeneratePassword(password),
-	}
-	if err := CreateTunnelUser(u); err != nil {
-		return "", fmt.Errorf("create tunnel user: %w", err)
-	}
-	return GenerateTunnelToken(u.ID)
-}
-
-// LoginTunnelUser verifies email/password and returns an access token.
-func LoginTunnelUser(email, password string) (accessToken string, err error) {
-	if email == "" || password == "" {
-		return "", fmt.Errorf("email and password required")
-	}
-	u := FindTunnelUserByEmail(email)
-	if u == nil {
-		return "", fmt.Errorf("invalid credentials")
-	}
-	if !utils.ComparePasswords(u.PasswordHash, password) {
-		return "", fmt.Errorf("invalid credentials")
-	}
-	return GenerateTunnelToken(u.ID)
 }

@@ -4,6 +4,9 @@ import (
 	"net"
 	"strings"
 
+	"redock/pkg/repository"
+	"redock/pkg/utils"
+
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
 	"github.com/gofiber/fiber/v2/middleware/logger"
@@ -60,4 +63,21 @@ func logClientIP(c *fiber.Ctx) string {
 		return ip.String()
 	}
 	return peer.String()
+}
+
+// ClientIP is the address of the client behind a request: the peer, or, for a
+// request the built-in gateway forwarded over loopback, the client the gateway
+// verified (it replaces X-Forwarded-For rather than appending to it).
+func ClientIP(c *fiber.Ctx) string { return logClientIP(c) }
+
+// IsPanelAdmin reports whether the request carries a panel token of an
+// existing admin user. For handlers that accept either a tunnel token or an
+// admin's panel token and so cannot sit behind JWTProtected + AdminOnly.
+func IsPanelAdmin(c *fiber.Ctx) bool {
+	meta, err := utils.ExtractTokenMetadata(c)
+	if err != nil || meta == nil {
+		return false
+	}
+	user, _, _ := panelUser(meta.UserID)
+	return user != nil && user.UserRole == repository.AdminRoleName
 }

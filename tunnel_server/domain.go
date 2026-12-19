@@ -40,13 +40,42 @@ type TunnelDomain struct {
 	GatewayUDPRouteID     string `json:"gateway_udp_route_id"`    // api_gateway UDPRoute ID
 	GatewayTCPServiceID   string `json:"gateway_tcp_service_id"`   // api_gateway Service ID (raw TCP backend, tcp/tcp+udp)
 	GatewayTCPRouteID     string `json:"gateway_tcp_route_id"`     // api_gateway TCPRoute ID
+	// AgentID is set on domains the admin assigned to a remote agent. Only that
+	// agent's token may bind them; UserID is 0 for these.
+	AgentID uint `json:"agent_id,omitempty"`
+	// AllowedIPs restricts who may reach the domain's public ports (IPs/CIDRs);
+	// empty = everyone. Applied to the gateway's HTTP, TCP and UDP routes.
+	AllowedIPs []string `json:"allowed_ips,omitempty"`
 }
+
+// Tunnel user states. Registration creates a pending user; only an admin makes
+// it active. Users stored before approval existed have no status and are treated
+// as pending, so nobody keeps access without an admin having said yes.
+const (
+	TunnelUserPending  = "pending"
+	TunnelUserActive   = "active"
+	TunnelUserDisabled = "disabled"
+)
 
 // TunnelUser represents a tunnel OAuth2 user (register/login).
 type TunnelUser struct {
 	memory.BaseEntity
-	Email        string `json:"email"`
-	PasswordHash string `json:"password_hash"`
+	Email        string     `json:"email"`
+	PasswordHash string     `json:"password_hash"`
+	Status       string     `json:"status"`
+	ApprovedAt   *time.Time `json:"approved_at,omitempty"`
+	// TokenVersion is part of every token issued to the user; bumping it
+	// (disable, delete, password change) invalidates all of them at once.
+	TokenVersion int `json:"token_version"`
+}
+
+// EffectiveStatus is the user's status, with the legacy empty value as pending.
+func (u *TunnelUser) EffectiveStatus() string {
+	switch u.Status {
+	case TunnelUserActive, TunnelUserDisabled:
+		return u.Status
+	}
+	return TunnelUserPending
 }
 
 // NextPort returns the next available port for a new domain (PortRangeStart + count or lastPort+1).

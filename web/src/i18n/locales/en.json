@@ -693,7 +693,34 @@
       "offline": "No inactive agents.",
       "all": "No agents."
     },
-    "showAllAgents": "Show all"
+    "showAllAgents": "Show all",
+    "usersTitle": "Tunnel users",
+    "pendingCount": "{n} waiting for approval",
+    "noUsers": "No one has registered yet.",
+    "thEmail": "Email",
+    "thStatus": "Status",
+    "thDomains": "Domains",
+    "thRegistered": "Registered",
+    "userStatus": {
+      "pending": "Pending",
+      "active": "Active",
+      "disabled": "Disabled"
+    },
+    "approve": "Approve",
+    "disable": "Disable",
+    "disableConfirm": "Disable {email}? Their tunnels close and their tokens stop working.",
+    "deleteUserConfirm": "Delete {email} and all their domains?",
+    "addAgent": "Add device",
+    "enrollLabelPrompt": "Name for the device (optional):",
+    "enrollCodeHint": "Enter this code on the device under Tunnel Client → Remote agent. It works once.",
+    "enrollCodeExpires": "Expires {at}",
+    "thExpires": "Expires",
+    "noExpiry": "never",
+    "ttlMinutes": "Open for (minutes)",
+    "ttlHelp": "The port closes by itself after this. 0 = until you close it (at most 7 days).",
+    "ttlEditHelp": "Leave empty to keep the current expiry; a number restarts it.",
+    "allowedIps": "Allowed client IPs",
+    "allowedIpsHelp": "Only these IPs/CIDRs can reach the public port. Empty = everyone."
   },
   "tpc": {
     "title": "Tunnel Proxy Client",
@@ -772,7 +799,23 @@
     "autoStartDisabled": "Auto-start disabled: {domain}",
     "autoStartUpdateFailed": "Failed to update auto-start: ",
     "fillTarget": "Fill at least one target: HTTP, TCP, or UDP (IP + Port)",
-    "authStartFailed": "Failed to start authentication. Try again."
+    "authStartFailed": "Failed to start authentication. Try again.",
+    "registrationPending": "Registration received. You can sign in once an administrator approves it.",
+    "agentTitle": "Remote agent (this device)",
+    "agentHelp": "Let a tunnel server open selected ports of this device. The server can only open targets you list below; anything else it asks for is refused here.",
+    "agentServerUrl": "Tunnel server URL (https)",
+    "agentCode": "Enrollment code",
+    "agentCodeHelp": "One-time code from the tunnel server admin panel (valid for 10 minutes).",
+    "agentAllowedTargets": "Allowed targets",
+    "agentAllowedTargetsHelp": "One per line: ip:port, or ip:* for every port of that address. Empty means nothing can be opened.",
+    "agentEnroll": "Enroll",
+    "agentEnrollFill": "Enter an https server URL and the enrollment code.",
+    "agentEnrolled": "This device is now an agent.",
+    "agentEnrolledAt": "Enrolled at",
+    "agentOpenTunnels": "Open tunnels:",
+    "agentTargetsSaved": "Allowed targets saved.",
+    "agentUnenroll": "Leave server",
+    "agentUnenrollConfirm": "Close every agent tunnel and forget this server?"
   },
   "cf": {
     "title": "Cloudflare Management",
@@ -1958,7 +2001,8 @@
     "invalidState": "Invalid state or base_url.",
     "loginFailed": "Login or registration failed.",
     "stateRequired": "state is required. Use Connect from the Tunnel Proxy Client page.",
-    "baseUrlRequired": "base_url is required."
+    "baseUrlRequired": "base_url is required.",
+    "registrationPending": "Registration received. You can sign in once an administrator approves it."
   },
   "attach": {
     "title": "Attach Shell"

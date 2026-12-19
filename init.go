@@ -172,18 +172,11 @@ func initialize() {
 	api_gateway.GetGateway().StartAll()
 	network.ApplyPersistedAliases(globalDB)
 
-	// Auto-start persisted tunnel clients flagged AutoStart, once the tunnel
-	// daemon and gateway routes are up. Backgrounded so boot is not blocked.
-	go func() {
-		if !tunnel_server.FeatureEnabled {
-			return
-		}
-		time.Sleep(3 * time.Second)
-		controllers.StartPersistedAutoTunnels()
-		// Remote-managed agents: register with their servers and open assigned
-		// tunnels. Runs without a logged-in user (uses stored credentials/secret).
+	// Enrolled devices run their agent loop. Tunnels are never started on the
+	// server itself (the old persisted auto-start configs are ignored).
+	if tunnel_server.FeatureEnabled {
 		controllers.StartTunnelAgents()
-	}()
+	}
 }
 
 // registerEntities registers all entity types with the database
@@ -293,6 +286,9 @@ func registerEntities(db *memory.Database) error {
 			return memory.Register[*tunnel_server.TunnelClientConfig](db, tunnel_server.TableTunnelClientConfigs)
 		}},
 		{"tunnel_agents", func() error { return memory.Register[*tunnel_server.TunnelAgent](db, tunnel_server.TableTunnelAgents) }},
+		{"tunnel_agent_local", func() error {
+			return memory.Register[*tunnel_server.TunnelAgentLocal](db, tunnel_server.TableTunnelAgentLocal)
+		}},
 		{"tunnel_agent_assignments", func() error {
 			return memory.Register[*tunnel_server.TunnelAgentAssignment](db, tunnel_server.TableTunnelAgentAssignments)
 		}},

@@ -20,5 +20,6 @@ func Init(dm *dockermanager.DockerEnvironmentManager) {
 	if cfg.Enabled {
 		StartDaemon()
 		go RunCleanupLoop()
+		go RunAssignmentExpiryLoop()
 	}
 }

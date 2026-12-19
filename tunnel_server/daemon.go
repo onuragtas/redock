@@ -12,19 +12,20 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 const (
-	maxAuthLineLen       = 4096
-	authOKReply          = "AUTH_OK\n"
-	authFailReply        = "AUTH_FAILED\n"
-	maxFramePayload      = 2 * 1024 * 1024 // 2MB
-	frameTypeControl     = 0
-	frameTypeData        = 1
-	protocolTCP          = 0
-	protocolUDP          = 1
-	backendBufSize       = 32 * 1024
+	maxAuthLineLen        = 4096
+	authOKReply           = "AUTH_OK\n"
+	authFailReply         = "AUTH_FAILED\n"
+	maxFramePayload       = 2 * 1024 * 1024 // 2MB
+	frameTypeControl      = 0
+	frameTypeData         = 1
+	protocolTCP           = 0
+	protocolUDP           = 1
+	backendBufSize        = 32 * 1024
 	udpBackendPortOffset  = 10000 // Gateway 0.0.0.0:Port UDP -> daemon 127.0.0.1:(Port+10000)
 	tcpBackendPortOffset  = 20000 // Gateway 0.0.0.0:Port TCP -> daemon 127.0.0.1:(Port+20000)
 	httpBackendPortOffset = 30000 // HTTP backend daemon 127.0.0.1:(Port+30000); böylece 0.0.0.0:Port gateway'e kalır (PORTS.md)
@@ -36,6 +37,15 @@ const (
 	// from a different connection is rejected instead of kicking the incumbent. This
 	// breaks the per-second bind ping-pong when two clients fight over one domain.
 	bindFlapGuard = 5 * time.Second
+
+	// Limits that keep one party from exhausting the daemon.
+	daemonHandshakeTimeout = 10 * time.Second // TLS handshake + auth line
+	maxDaemonConns         = 2000             // all connections at once
+	maxDaemonConnsPerIP    = 20               // connections from one address at once
+	maxConnsPerPrincipal   = 10               // authenticated connections of one user/agent
+	maxTCPStreamsPerClient = 512              // concurrent TCP/HTTP streams through one client
+	maxUDPStreamsPerClient = 1024             // distinct UDP peers tracked for one client
+	maxHostRewriteLen      = 253
 )
 
 // Kontrol komutları (client -> server): "BIND <subdomain|full_domain>\n", "PING\n", "CLOSE_STREAM <id>\n"
@@ -43,10 +53,14 @@ const (
 
 // Client represents a tunnel client connected to the daemon (one TCP connection, validated by OAuth2 token).
 type Client struct {
-	UserID      uint
+	Principal   Principal
+	UserID      uint // Principal.UserID (0 for agents); kept for logs and lookups
+	RemoteIP    string
 	Conn        net.Conn
 	ConnectedAt time.Time
 	WriteMu     sync.Mutex // serialise all writes to Conn so control and data frames do not interleave
+	tcpStreams  atomic.Int32
+	udpStreams  int // guarded by udpStreamsMu
 }
 
 // streamKey identifies a single TCP stream (client + stream_id).
@@ -72,14 +86,14 @@ var (
 	clientsMu             sync.RWMutex
 	clients               map[net.Conn]*Client
 	boundDomainsMu        sync.RWMutex
-	boundDomains          map[string]*Client // fullDomain -> client that receives traffic for this domain
+	boundDomains          map[string]*Client   // fullDomain -> client that receives traffic for this domain
 	lastBoundAt           map[string]time.Time // fullDomain -> last (re)bind time, for flap guard
 	daemonRunning         bool
-	backendListenersMu       sync.Mutex
-	backendListeners         map[int]net.Listener // port -> TCP listener (HTTP backend)
-	backendTCPListenersMu    sync.Mutex
-	backendTCPListeners     map[int]net.Listener // internalTcpPort -> raw TCP listener
-	backendUDPConnsMu        sync.Mutex
+	backendListenersMu    sync.Mutex
+	backendListeners      map[int]net.Listener // port -> TCP listener (HTTP backend)
+	backendTCPListenersMu sync.Mutex
+	backendTCPListeners   map[int]net.Listener // internalTcpPort -> raw TCP listener
+	backendUDPConnsMu     sync.Mutex
 	backendUDPConns       map[int]*net.UDPConn // port -> UDP conn
 	streamsMu             sync.RWMutex
 	streams               map[streamKey]*stream
@@ -88,7 +102,73 @@ var (
 	udpStreamByAddr       map[string]streamKey // "port:addr" -> streamKey (aynı clientAddr için stream_id tekrar kullanılır)
 	clientNextStreamIDMu  sync.Mutex
 	clientNextStreamID    map[*Client]uint32
+	connCountMu           sync.Mutex
+	connTotal             int
+	connPerIP             = map[string]int{}
 )
+
+// acquireConnSlot counts a new connection from ip, refusing it over the limits.
+func acquireConnSlot(ip string) bool {
+	connCountMu.Lock()
+	defer connCountMu.Unlock()
+	if connTotal >= maxDaemonConns || connPerIP[ip] >= maxDaemonConnsPerIP {
+		return false
+	}
+	connTotal++
+	connPerIP[ip]++
+	return true
+}
+
+func releaseConnSlot(ip string) {
+	connCountMu.Lock()
+	defer connCountMu.Unlock()
+	connTotal--
+	if connPerIP[ip] <= 1 {
+		delete(connPerIP, ip)
+	} else {
+		connPerIP[ip]--
+	}
+}
+
+func connRemoteIP(c net.Conn) string {
+	host, _, err := net.SplitHostPort(c.RemoteAddr().String())
+	if err != nil {
+		return c.RemoteAddr().String()
+	}
+	return host
+}
+
+// principalConnCount returns how many live connections p has.
+func principalConnCount(p Principal) int {
+	clientsMu.RLock()
+	defer clientsMu.RUnlock()
+	n := 0
+	for _, c := range clients {
+		if c.Principal == p {
+			n++
+		}
+	}
+	return n
+}
+
+// DisconnectPrincipal closes every live connection of p (a disabled user, a
+// revoked agent); their domains unbind as the connections end.
+func DisconnectPrincipal(p Principal) {
+	clientsMu.RLock()
+	var conns []net.Conn
+	for conn, c := range clients {
+		if c.Principal == p {
+			conns = append(conns, conn)
+		}
+	}
+	clientsMu.RUnlock()
+	for _, conn := range conns {
+		_ = conn.Close()
+	}
+	if len(conns) > 0 {
+		log.Printf("tunnel_server: disconnected %d connection(s) of %s", len(conns), p)
+	}
+}
 
 func init() {
 	clients = make(map[net.Conn]*Client)
@@ -213,58 +293,65 @@ func (p *prefixConn) Read(b []byte) (int, error) { return p.r.Read(b) }
 func handleConnection(raw net.Conn) {
 	defer raw.Close()
 
-	// Detect TLS vs plaintext: a TLS handshake record starts with 0x16. This
-	// lets the client wrap the connection in TLS to traverse firewalls/DPI that
-	// drop raw traffic on the daemon port, while plaintext (loopback) still works.
-	raw.SetReadDeadline(time.Now().Add(30 * time.Second))
+	ip := connRemoteIP(raw)
+	if daemonAuthBlocked(ip) {
+		return
+	}
+	if !acquireConnSlot(ip) {
+		return
+	}
+	defer releaseConnSlot(ip)
+
+	// TLS only: the first line carries the token, which must never cross the
+	// network in clear text. A TLS handshake record starts with 0x16.
+	_ = raw.SetDeadline(time.Now().Add(daemonHandshakeTimeout))
 	pc := &prefixConn{Conn: raw, r: bufio.NewReader(raw)}
 	first, err := pc.r.Peek(1)
-	raw.SetReadDeadline(time.Time{})
 	if err != nil {
 		return
 	}
-	var conn net.Conn = pc
-	if first[0] == 0x16 {
-		conn = tls.Server(pc, daemonTLSConfig)
+	if first[0] != 0x16 {
+		log.Printf("tunnel_server: plaintext connection from %s refused (TLS required)", ip)
+		return
 	}
+	conn := tls.Server(pc, daemonTLSConfig)
 
-	// Auth: first line = JWT access token
-	conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	// Auth: first line = tunnel token. The handshake and this line must both
+	// arrive within daemonHandshakeTimeout.
 	br := bufio.NewReaderSize(conn, maxAuthLineLen)
 	line, err := br.ReadString('\n')
-	conn.SetReadDeadline(time.Time{})
 	if err != nil {
-		log.Printf("tunnel_server: daemon auth read: %v", err)
 		return
 	}
 	token := strings.TrimSpace(line)
-	if token == "" {
-		log.Printf("tunnel_server: auth in: empty token, reject")
+	principal, err := ValidateTunnelToken(token)
+	if token == "" || err != nil {
+		recordDaemonAuthFailure(ip)
+		log.Printf("tunnel_server: daemon auth from %s refused: %v", ip, err)
 		_, _ = conn.Write([]byte(authFailReply))
 		return
 	}
-	log.Printf("tunnel_server: auth in: token len=%d", len(token))
-	userID, err := ValidateTunnelToken(token)
-	if err != nil {
-		log.Printf("tunnel_server: daemon auth invalid token: %v", err)
+	if principalConnCount(principal) >= maxConnsPerPrincipal {
+		log.Printf("tunnel_server: %s has too many connections, refusing %s", principal, ip)
 		_, _ = conn.Write([]byte(authFailReply))
 		return
 	}
 	if _, err := conn.Write([]byte(authOKReply)); err != nil {
 		return
 	}
-	log.Printf("tunnel_server: auth out: AUTH_OK userID=%d", userID)
+	_ = raw.SetDeadline(time.Time{})
 
 	client := &Client{
-		UserID:      userID,
+		Principal:   principal,
+		UserID:      principal.UserID,
+		RemoteIP:    ip,
 		Conn:        conn,
 		ConnectedAt: time.Now(),
 	}
 	registerClient(conn, client)
 	defer unregisterClient(conn)
-	log.Printf("tunnel_server: client connected userID=%d from %s", userID, conn.RemoteAddr())
+	log.Printf("tunnel_server: client connected %s from %s", principal, ip)
 
-	// Keep connection alive; read loop (framing will be added in 3.2)
 	serveClient(client, br)
 }
 
@@ -322,26 +409,15 @@ func serveClient(c *Client, br *bufio.Reader) {
 		typ := payload[0]
 		body := payload[1:]
 		switch typ {
+		// No per-frame logging: a client controls how many frames it sends,
+		// and logging each one would let it fill the server's disk.
 		case frameTypeControl:
-			cmd := strings.TrimSpace(string(body))
-			if idx := strings.Index(cmd, " "); idx > 0 {
-				cmd = cmd[:idx]
-			}
-			log.Printf("tunnel_server: in userID=%d type=control cmd=%s len=%d", c.UserID, cmd, len(body))
 			handleControlMessage(c, body)
 		case frameTypeData:
-			if len(body) >= 5 {
-				sid := binary.BigEndian.Uint32(body[0:4])
-				proto := "tcp"
-				if body[4] == protocolUDP {
-					proto = "udp"
-				}
-				log.Printf("tunnel_server: in userID=%d type=data streamID=%d proto=%s len=%d", c.UserID, sid, proto, len(body)-5)
-			}
-			// 3.3: stream_id (4) + protocol (1) + data; server may forward to backend
+			// stream_id (4) + protocol (1) + data; forwarded to the backend
 			handleDataFrame(c, body)
 		default:
-			log.Printf("tunnel_server: unknown frame type %d", typ)
+			return // unknown frame type: protocol violation, drop the client
 		}
 	}
 }
@@ -385,11 +461,6 @@ func writeFrame(conn net.Conn, payload []byte) error {
 
 // writeControlFrameToClient sends a control message to the client (holds WriteMu so frames do not interleave).
 func writeControlFrameToClient(c *Client, msg string) error {
-	msgTrim := strings.TrimSpace(msg)
-	if len(msgTrim) > 60 {
-		msgTrim = msgTrim[:60] + "..."
-	}
-	log.Printf("tunnel_server: out type=control msg=%q", msgTrim)
 	payload := make([]byte, 1+len(msg))
 	payload[0] = frameTypeControl
 	copy(payload[1:], msg)
@@ -398,11 +469,6 @@ func writeControlFrameToClient(c *Client, msg string) error {
 
 // writeDataFrameToClient sends a data frame to the client (holds WriteMu so frames do not interleave).
 func writeDataFrameToClient(c *Client, streamID uint32, protocol byte, data []byte) error {
-	proto := "tcp"
-	if protocol == protocolUDP {
-		proto = "udp"
-	}
-	log.Printf("tunnel_server: out type=data streamID=%d proto=%s len=%d", streamID, proto, len(data))
 	payload := make([]byte, 1+4+1+len(data))
 	payload[0] = frameTypeData
 	binary.BigEndian.PutUint32(payload[1:5], streamID)
@@ -434,7 +500,7 @@ func handleControlMessage(c *Client, body []byte) {
 	case "CLOSE_STREAM":
 		handleCloseStream(c, arg)
 	default:
-		log.Printf("tunnel_server: unknown control command %q", cmd)
+		// unknown command: ignored (not logged; the client controls its length)
 	}
 }
 
@@ -466,8 +532,7 @@ func handleBind(c *Client, domainArg string) {
 		_ = writeControlFrameToClient(c, "BIND_FAILED domain not found\n")
 		return
 	}
-	// Sadece domain sahibi bind edebilir; UserID 0 (admin oluşturdu) ise herhangi bir client bind edebilir
-	if d.UserID != 0 && d.UserID != c.UserID {
+	if !CanBind(c.Principal, d) {
 		_ = writeControlFrameToClient(c, "BIND_FAILED forbidden\n")
 		return
 	}
@@ -502,7 +567,7 @@ func handleBind(c *Client, domainArg string) {
 	d.LastUsedAt = &now
 	_ = UpdateDomain(d)
 	// Update route HostRewrite when client sent it (tab present): empty = clear, non-empty = override
-	if idx := strings.Index(domainArg, "\t"); idx >= 0 {
+	if idx := strings.Index(domainArg, "\t"); idx >= 0 && validHostRewrite(hostRewrite) {
 		if err := SetTunnelRouteHostRewrite(d, hostRewrite); err != nil {
 			log.Printf("tunnel_server: SetTunnelRouteHostRewrite %s: %v", d.FullDomain, err)
 		}
@@ -614,6 +679,46 @@ func DisconnectDomain(fullDomain string) {
 		_ = c.Conn.Close()
 		log.Printf("tunnel_server: disconnected domain %s (assignment disabled/removed)", fullDomain)
 	}
+}
+
+// CanBind reports whether p may bind d: a user binds only domains it owns, an
+// agent only the domains assigned to it. Domains with neither owner (made by
+// the admin outside the agent flow) cannot be bound by anyone.
+func CanBind(p Principal, d *TunnelDomain) bool {
+	if d == nil {
+		return false
+	}
+	switch {
+	case p.IsUser():
+		return d.AgentID == 0 && d.UserID != 0 && d.UserID == p.UserID
+	case p.IsAgent():
+		if d.AgentID == 0 || d.AgentID != p.AgentID {
+			return false
+		}
+		as := AgentAssignmentForDomain(d.FullDomain)
+		return as != nil && as.AgentID == p.AgentID
+	}
+	return false
+}
+
+// validHostRewrite accepts an empty value (clear) or a host[:port] made of
+// hostname characters, so a client cannot write arbitrary text into the
+// gateway's route configuration.
+func validHostRewrite(h string) bool {
+	if h == "" {
+		return true
+	}
+	if len(h) > maxHostRewriteLen {
+		return false
+	}
+	for _, r := range h {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-', r == ':', r == '_':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // BoundClientUserID returns the tunnel user ID of the client bound to the domain, or 0 if none.
@@ -789,11 +894,16 @@ func handleBackendTCPStream(d *TunnelDomain, backendConn net.Conn, streamType st
 	if streamType != "http" && streamType != "tcp" {
 		streamType = "tcp"
 	}
-	log.Printf("tunnel_server: backend %s new connection domain=%s from=%s", streamType, d.FullDomain, backendConn.RemoteAddr())
 	client := GetClientByDomain(d.FullDomain)
 	if client == nil {
 		return
 	}
+	if client.tcpStreams.Add(1) > maxTCPStreamsPerClient {
+		client.tcpStreams.Add(-1)
+		log.Printf("tunnel_server: %s at stream limit, dropping connection for %s", client.Principal, d.FullDomain)
+		return
+	}
+	defer client.tcpStreams.Add(-1)
 	streamID := allocateStreamID(client)
 	key := streamKey{client: client, streamID: streamID}
 	streamsMu.Lock()
@@ -805,7 +915,6 @@ func handleBackendTCPStream(d *TunnelDomain, backendConn net.Conn, streamType st
 	}()
 
 	msg := fmt.Sprintf("NEW_STREAM %d %s\n", streamID, streamType)
-	log.Printf("tunnel_server: send %s", strings.TrimSpace(msg))
 	_ = writeControlFrameToClient(client, msg)
 
 	buf := make([]byte, backendBufSize)
@@ -1031,7 +1140,6 @@ func backendUDPReadLoop(port int, conn *net.UDPConn) {
 }
 
 func handleBackendUDPPacket(internalPort int, clientAddr *net.UDPAddr, packet []byte) {
-	log.Printf("tunnel_server: backend udp in port=%d from=%s len=%d", internalPort, clientAddr.String(), len(packet))
 	d := GetDomainByInternalUDPPort(internalPort)
 	if d == nil {
 		return
@@ -1044,6 +1152,11 @@ func handleBackendUDPPacket(internalPort int, clientAddr *net.UDPAddr, packet []
 	udpStreamsMu.Lock()
 	sk, exists := udpStreamByAddr[addrKey]
 	if !exists {
+		if client.udpStreams >= maxUDPStreamsPerClient {
+			udpStreamsMu.Unlock()
+			return
+		}
+		client.udpStreams++
 		streamID := allocateStreamID(client)
 		sk = streamKey{client: client, streamID: streamID}
 		udpStreams[sk] = &udpStream{clientAddr: clientAddr, port: internalPort}

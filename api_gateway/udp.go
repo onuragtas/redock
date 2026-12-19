@@ -67,6 +67,9 @@ func (g *Gateway) runUDPRoute(route UDPRoute, stopChan <-chan struct{}) {
 		if n == 0 {
 			continue
 		}
+		if !clientIPAllowed(route.AllowedClientIPs, clientAddr.IP.String()) {
+			continue
+		}
 		packet := make([]byte, n)
 		copy(packet, readBuf[:n])
 

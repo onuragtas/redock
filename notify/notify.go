@@ -331,3 +331,22 @@ func (n *Notifier) SendTest() error {
 		"[redock] Test notification",
 		"This is a test.\n\nIf you are reading it, alerts from this server will reach you.\n")
 }
+
+// Event reports a one-off happening (not a watched state), such as a tunnel
+// port being opened. It is sent whenever alert mail is configured and recorded
+// in Recent either way; there is no quiet period, because each event is new.
+func (n *Notifier) Event(key, title, detail string) Alert {
+	n.mu.Lock()
+	settings := n.settings
+	n.mu.Unlock()
+	if settings == nil {
+		settings = DefaultSettings()
+	}
+	return n.deliver(settings, Alert{
+		Key:    key,
+		Level:  LevelWarning,
+		Title:  title,
+		Detail: detail,
+		At:     time.Now(),
+	})
+}

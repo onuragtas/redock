@@ -100,3 +100,13 @@ func RunCleanupLoop() {
 		CleanupUnusedDomains()
 	}
 }
+
+// RunAssignmentExpiryLoop closes agent tunnels whose open window has ended.
+// Checked often, since an expired port should not stay open for long.
+func RunAssignmentExpiryLoop() {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for range ticker.C {
+		ExpireAssignments()
+	}
+}
