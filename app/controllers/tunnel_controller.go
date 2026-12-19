@@ -568,13 +568,7 @@ func deleteManagedTunnelDomainByFull(fullDomain string) {
 	if d == nil {
 		return
 	}
-	_ = tunnel_server.RemoveTunnelDomainFromGateway(d)
-	if d.CloudflareRecordID != "" {
-		if cfg := tunnel_server.GetConfig(); cfg != nil && cfg.CloudflareZoneID != "" {
-			_ = tunnel_server.DeleteTunnelDNSRecord(cfg.CloudflareZoneID, d.CloudflareRecordID)
-		}
-	}
-	_ = tunnel_server.DeleteDomainByID(d.ID)
+	_ = tunnel_server.DeleteDomainFully(d)
 }
 
 // TunnelServerCreateDomain creates a domain (OAuth2 Bearer = tunnel user; Redock JWT = admin, UserID 0).
@@ -682,17 +676,8 @@ func TunnelServerDeleteDomain(c *fiber.Ctx) error {
 		})
 	}
 
-	cfg := tunnel_server.GetConfig()
-	if cfg != nil {
-		// API Gateway: Route, Service(s), UDPRoute kaldır
-		_ = tunnel_server.RemoveTunnelDomainFromGateway(d)
-		// Cloudflare: A record sil
-		if d.CloudflareRecordID != "" && cfg.CloudflareZoneID != "" {
-			_ = tunnel_server.DeleteTunnelDNSRecord(cfg.CloudflareZoneID, d.CloudflareRecordID)
-		}
-	}
-
-	if err := tunnel_server.DeleteDomainByID(uint(id)); err != nil {
+	// Closes the live tunnel, removes gateway routes and the DNS record.
+	if err := tunnel_server.DeleteDomainFully(d); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": true,
 			"msg":   err.Error(),

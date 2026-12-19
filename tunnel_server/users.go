@@ -168,10 +168,16 @@ func DeleteDomainFully(d *TunnelDomain) error {
 		return nil
 	}
 	DisconnectDomain(d.FullDomain)
-	_ = RemoveTunnelDomainFromGateway(d)
+	if err := RemoveTunnelDomainFromGateway(d); err != nil {
+		log.Printf("tunnel_server: remove %s from gateway: %v", d.FullDomain, err)
+	}
 	if d.CloudflareRecordID != "" {
 		if cfg := GetConfig(); cfg != nil && cfg.CloudflareZoneID != "" {
-			_ = DeleteTunnelDNSRecord(cfg.CloudflareZoneID, d.CloudflareRecordID)
+			// A failure leaves the record behind; SweepOrphanDNSRecords
+			// removes it later, so the domain is still deleted here.
+			if err := DeleteTunnelDNSRecord(cfg.CloudflareZoneID, d.CloudflareRecordID); err != nil {
+				log.Printf("tunnel_server: delete DNS record of %s (left for the orphan sweep): %v", d.FullDomain, err)
+			}
 		}
 	}
 	return DeleteDomainByID(d.ID)

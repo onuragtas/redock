@@ -21,5 +21,6 @@ func Init(dm *dockermanager.DockerEnvironmentManager) {
 		StartDaemon()
 		go RunCleanupLoop()
 		go RunAssignmentExpiryLoop()
+		go RunDNSSweepLoop()
 	}
 }
