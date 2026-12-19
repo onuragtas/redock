@@ -54,6 +54,12 @@ func RenewTokens(c *fiber.Ctx) error {
 		})
 	}
 	foundedUser := *userPtr
+	if foundedUser.Disabled() {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+			"error": true,
+			"msg":   "account disabled",
+		})
+	}
 
 	credentials, err := utils.GetCredentialsByRole(foundedUser.UserRole)
 	if err != nil {

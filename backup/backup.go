@@ -164,7 +164,8 @@ func writeZeros(w io.Writer, n int64) error {
 // entry at the archive root. Returns file count, uncompressed bytes, and a
 // stable content hash (of "path|size|mtime" tuples).
 func writeArchive(out, src string, manifest *Manifest) (int, int64, string, error) {
-	f, err := os.Create(out)
+	// A backup carries the whole data dir, secrets included: owner-only.
+	f, err := os.OpenFile(out, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return 0, 0, "", fmt.Errorf("create archive: %w", err)
 	}

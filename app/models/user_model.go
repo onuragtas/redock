@@ -12,3 +12,10 @@ type User struct {
 	UserRole     string   `json:"user_role"`
 	AllowedMenus []string `json:"allowed_menus,omitempty"` // görünecek menü path'leri (örn: "/", "/deployment")
 }
+
+// Disabled reports whether an admin switched this account off (user_status 0).
+// Admin accounts are never treated as disabled, so an older record without a
+// status — or a slip in the users screen — cannot lock the owner out.
+func (u *User) Disabled() bool {
+	return u.UserStatus == 0 && u.UserRole != "admin"
+}

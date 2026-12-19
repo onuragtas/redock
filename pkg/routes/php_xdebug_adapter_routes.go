@@ -9,12 +9,13 @@ import (
 
 // PHPXDebugAdapterRoutes func for describe group of private routes (JWT protected).
 func PHPXDebugAdapterRoutes(a *fiber.App) {
-	route := a.Group("/api/v1", middleware.JWTProtected())
+	// Opens listeners and forwards to any address: admin only.
+	route := a.Group("/api/v1/php_xdebug_adapter", middleware.JWTProtected(), middleware.AdminOnly())
 
-	route.Get("/php_xdebug_adapter/settings", controllers.GetXDebugAdapterSettings)
-	route.Post("/php_xdebug_adapter/add", controllers.AddXDebugAdapterListener)
-	route.Post("/php_xdebug_adapter/remove", controllers.RemoveXDebugAdapterListener)
-	route.Get("/php_xdebug_adapter/start", controllers.XDebugAdapterStart)
-	route.Get("/php_xdebug_adapter/stop", controllers.XDebugAdapterStop)
-	route.Post("/php_xdebug_adapter/update", controllers.UpdateXDebugAdapterConfiguration)
+	route.Get("/settings", controllers.GetXDebugAdapterSettings)
+	route.Post("/add", controllers.AddXDebugAdapterListener)
+	route.Post("/remove", controllers.RemoveXDebugAdapterListener)
+	route.Get("/start", controllers.XDebugAdapterStart)
+	route.Get("/stop", controllers.XDebugAdapterStop)
+	route.Post("/update", controllers.UpdateXDebugAdapterConfiguration)
 }

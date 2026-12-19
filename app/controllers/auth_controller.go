@@ -152,6 +152,13 @@ func UserSignIn(c *fiber.Ctx) error {
 		})
 	}
 
+	if foundedUser.Disabled() {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
+			"error": true,
+			"msg":   "account disabled",
+		})
+	}
+
 	// Get role credentials from founded user.
 	credentials, err := utils.GetCredentialsByRole(foundedUser.UserRole)
 	if err != nil {
@@ -307,7 +314,10 @@ func Menus(c *fiber.Ctx) error {
 
 	users := memory.FindAll[*models.User](db, "users")
 
-	if len(users) == 1 {
+	// Legacy single-user installs predate roles: a lone account with no role
+	// is the owner. Never upgrade an account that already has a role — once
+	// the admin is gone that would hand admin to the remaining user.
+	if len(users) == 1 && userPtr.UserRole == "" {
 		userPtr.UserRole = repository.AdminRoleName
 	}
 

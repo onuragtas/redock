@@ -170,6 +170,12 @@ func UpdateUser(c *fiber.Ctx) error {
 				"msg":   "user_role must be admin or user",
 			})
 		}
+		if userPtr.UserRole == repository.AdminRoleName && *req.UserRole != repository.AdminRoleName && adminCount(db) <= 1 {
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+				"error": true,
+				"msg":   "cannot demote the last admin",
+			})
+		}
 		user.UserRole = *req.UserRole
 	}
 	if req.UserStatus != nil {
@@ -221,11 +227,19 @@ func DeleteUser(c *fiber.Ctx) error {
 			"msg":   "database not initialized",
 		})
 	}
-	_, err = memory.FindByID[*models.User](db, "users", uint(id))
-	if err != nil {
+	target, err := memory.FindByID[*models.User](db, "users", uint(id))
+	if err != nil || target == nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
 			"error": true,
 			"msg":   "user not found",
+		})
+	}
+	// With no admin left, the panel would hand admin to whoever signs up next
+	// (first-user rule), so the last admin cannot be removed.
+	if target.UserRole == repository.AdminRoleName && adminCount(db) <= 1 {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+			"error": true,
+			"msg":   "cannot delete the last admin",
 		})
 	}
 
@@ -250,4 +264,9 @@ func GetMenuOptions(c *fiber.Ctx) error {
 		"msg":   nil,
 		"data":  repository.AllMenuItems,
 	})
+}
+
+// adminCount returns how many admin accounts exist.
+func adminCount(db *memory.Database) int {
+	return len(memory.Where[*models.User](db, "users", "UserRole", repository.AdminRoleName))
 }

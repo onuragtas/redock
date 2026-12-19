@@ -55,6 +55,7 @@ func NewDatabase(baseDir string) (*Database, error) {
 	if err := os.MkdirAll(baseDir, 0755); err != nil {
 		return nil, fmt.Errorf("failed to create data directory: %w", err)
 	}
+	restrictTableFiles(baseDir)
 
 	db := &Database{
 		baseDir: baseDir,
@@ -633,8 +634,15 @@ func (t *Table) save(baseDir string) error {
 	path := filepath.Join(baseDir, t.filename)
 	tmpPath := path + ".tmp"
 
-	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0644)
+	// Tables hold secrets (JWT signing key, password hashes, API tokens):
+	// owner-only. Chmod also fixes a leftover .tmp created with the old mode;
+	// the rename then gives the table file the same mode.
+	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
 	if err != nil {
+		return err
+	}
+	if err := f.Chmod(0600); err != nil {
+		f.Close()
 		return err
 	}
 
@@ -762,4 +770,24 @@ func (db *Database) Close() error {
 func (db *Database) Flush() error {
 	db.flushAll()
 	return nil
+}
+
+// restrictTableFiles makes table files written by older versions (0644)
+// owner-only. Tables that never change again would otherwise keep the old
+// mode, since only a flush rewrites a file.
+func restrictTableFiles(baseDir string) {
+	entries, err := os.ReadDir(baseDir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.Type().IsRegular() {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || info.Mode().Perm()&0o077 == 0 {
+			continue
+		}
+		_ = os.Chmod(filepath.Join(baseDir, e.Name()), 0600)
+	}
 }
