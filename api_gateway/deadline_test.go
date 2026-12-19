@@ -121,3 +121,27 @@ func TestUploadOutlivesServerTimeoutsWhileDataFlows(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	assert.Equal(t, strconv.Itoa(trickleChunk*trickleChunks), string(body))
 }
+
+// The gRPC content type is set by the client. Over HTTP/1.1 it is not a real
+// gRPC call, and it must not lift the server deadlines: a client that sends
+// a few bytes and goes quiet is cut off after the idle window, not held open
+// forever.
+func TestFakeGRPCRequestDoesNotLiftDeadlines(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+	}))
+	t.Cleanup(backend.Close)
+	addr := backend.Listener.Addr().(*net.TCPAddr)
+	front := shortTimeoutGateway(t, addr.IP.String(), addr.Port)
+
+	conn, err := net.Dial("tcp", front[len("http://"):])
+	require.NoError(t, err)
+	defer conn.Close()
+	_, err = io.WriteString(conn, "POST /svc HTTP/1.1\r\nHost: x\r\nContent-Type: application/grpc\r\nContent-Length: 100000\r\n\r\nhello")
+	require.NoError(t, err)
+
+	start := time.Now()
+	_ = conn.SetReadDeadline(time.Now().Add(8 * time.Second))
+	_, _ = io.ReadAll(conn) // returns when the gateway closes the connection
+	assert.Less(t, time.Since(start), 5*time.Second, "stalled fake gRPC request was held open")
+}

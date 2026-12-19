@@ -29,6 +29,18 @@ const i18n = createI18n({
   fallbackWarn: false
 })
 
+// escapeHtml makes a value safe to put into a message that is shown with
+// v-html (messages that carry <strong> etc.). Parameters are data — backup
+// ids, emails, names — and must never become markup.
+export function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
 // Persist + apply a locale change from anywhere (e.g. the language switcher).
 export function setLocale(locale) {
   if (!SUPPORTED.includes(locale)) return

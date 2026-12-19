@@ -1,6 +1,11 @@
 import axios from "axios";
 import VueAxios from "vue-axios";
 
+// Calls to other servers (tunnel federation login/register) use their own
+// axios instance: the panel's interceptors, which add the panel JWT, never
+// run for them.
+const externalAxios = axios.create();
+
 const REDOCK_JWT_KEY = 'redock_jwt';
 const REDOCK_REFRESH_KEY = 'redock_refresh';
 const TUNNEL_TOKEN_KEY = 'tunnel_token';
@@ -82,9 +87,30 @@ class ApiService {
     return ApiService._tunnelServerContext;
   }
 
+  /**
+   * True when url points at this panel's own backend: a relative path, or an
+   * absolute URL on the same host (any port: the dev server on 5173 talks to
+   * 6001). Tokens are only ever attached to those; a request to any other host
+   * (an external tunnel server, a URL that came from a query string) must not
+   * carry the panel JWT.
+   */
+  static isOwnBackend(url, baseURL) {
+    try {
+      const target = new URL(url || '', baseURL || window.location.href);
+      return target.hostname === window.location.hostname;
+    } catch {
+      return false;
+    }
+  }
+
   static setupInterceptors() {
     ApiService.vueInstance.axios.interceptors.request.use((config) => {
       const url = config.url || '';
+      if (!ApiService.isOwnBackend(url, config.baseURL)) {
+        delete config.headers.Authorization;
+        delete config.headers['X-Tunnel-Token'];
+        return config;
+      }
       const jwt = ApiService.getJWT();
       const tunnelToken = ApiService.getTunnelToken();
       const tunnelServerToken = ApiService.getTunnelServerToken();
@@ -515,7 +541,7 @@ class ApiService {
   /** Harici tünel sunucusunda login (federation). skipPrecheck: JWT yoksa login'e yönlendirme. */
   static async tunnelLoginExternal(baseURL, email, password) {
     const base = (baseURL || '').replace(/\/$/, '');
-    return await axios.post(base + '/api/v1/tunnel/auth/login', { email, password }, {
+    return await externalAxios.post(base + '/api/v1/tunnel/auth/login', { email, password }, {
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       skipPrecheck: true,
     });
@@ -524,7 +550,7 @@ class ApiService {
   /** Harici tünel sunucusunda kayıt (federation). skipPrecheck: JWT yoksa login'e yönlendirme. */
   static async tunnelRegisterExternal(baseURL, email, password) {
     const base = (baseURL || '').replace(/\/$/, '');
-    return await axios.post(base + '/api/v1/tunnel/auth/register', { email, password }, {
+    return await externalAxios.post(base + '/api/v1/tunnel/auth/register', { email, password }, {
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       skipPrecheck: true,
     });

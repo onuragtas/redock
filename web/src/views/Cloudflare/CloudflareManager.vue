@@ -1,4 +1,5 @@
 <script setup>
+import { escapeHtml } from '@/i18n'
 import BaseButton from "@/components/BaseButton.vue";
 import BaseIcon from "@/components/BaseIcon.vue";
 import CardBox from "@/components/CardBox.vue";
@@ -615,7 +616,7 @@ const purgeCache = async () => {
           v-model="recordForm.name"
           :placeholder="selectedZone ? selectedZone.name + '  (use @ for root, or sub.' + selectedZone.name + ')' : 'example.com'"
         />
-        <p class="text-xs text-gray-500 mt-1" v-html="t('cf.nameTip', { zone: selectedZone?.name || 'example.com' })"></p>
+        <p class="text-xs text-gray-500 mt-1" v-html="t('cf.nameTip', { zone: escapeHtml(selectedZone?.name || 'example.com') })"></p>
       </FormField>
       <FormField :label="t('cf.content')">
         <FormControl

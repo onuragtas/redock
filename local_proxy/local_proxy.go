@@ -8,7 +8,6 @@ import (
 	"redock/platform/database"
 	"redock/platform/memory"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -158,6 +157,10 @@ func (lp *LocalProxy) start(localPort int) {
 	}
 
 	localProxy := lp.getProxy(localPort)
+	if localProxy == nil {
+		log.Println("Local proxy: no proxy configured on port", localPort)
+		return
+	}
 
 	localAddr := "0.0.0.0:" + strconv.Itoa(localPort)
 	listener, err := net.Listen("tcp", localAddr)
@@ -200,16 +203,38 @@ func (lp *LocalProxy) start(localPort int) {
 			RequestHost: func(request []byte, host string, src net.Conn) string {
 				return host
 			},
-			RequestTCPDestination: func(request []byte, host string, src net.Conn) net.Conn {
-				localAddr := strings.Split(src.LocalAddr().String(), ":")
-				port, _ := strconv.Atoi(localAddr[1])
-				localProxy := lp.getProxy(port)
-				destination := localProxy.Host + ":" + strconv.Itoa(localProxy.RemotePort)
-				tcp, _ := net.Dial("tcp", destination)
+			RequestTCPDestination: func(request []byte, host string, src net.Conn) (dst net.Conn) {
+				// This runs in the proxy library's goroutine: a panic here
+				// would take the whole process down.
+				defer func() {
+					if r := recover(); r != nil {
+						log.Println("Local proxy: destination lookup failed:", r)
+						dst = nil
+					}
+				}()
+				// The listener's own port says which proxy this is. (Parsing
+				// LocalAddr by splitting on ":" broke on IPv6 addresses.)
+				localProxy := lp.getProxy(localPort)
+				if localProxy == nil {
+					return nil
+				}
+				destination := net.JoinHostPort(localProxy.Host, strconv.Itoa(localProxy.RemotePort))
+				tcp, err := net.Dial("tcp", destination)
+				if err != nil {
+					return nil
+				}
 				return tcp
 			},
 		}
-		go proxy.Handle()
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					log.Println("Local proxy: connection handler panic:", r)
+					conn.Close()
+				}
+			}()
+			proxy.Handle()
+		}()
 	}
 }
 

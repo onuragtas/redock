@@ -974,11 +974,10 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 	var idle *idleDeadline
 	if grpcReq {
 		// gRPC streams are long-lived and full duplex: the body must flow through
-		// unbuffered, and the server-wide read/write deadlines must not cut the
-		// stream (the call's own deadline comes from grpc-timeout).
-		rc := http.NewResponseController(w)
-		_ = rc.SetReadDeadline(time.Time{})
-		_ = rc.SetWriteDeadline(time.Time{})
+		// unbuffered. The server-wide deadlines are lifted only once the
+		// request has passed the block list, rate limits and route matching
+		// (see below): the content type alone is chosen by the client, and
+		// lifting them here let anyone hold a connection open forever.
 		if r.Body != nil && r.Body != http.NoBody {
 			reqCounter = &countingReadCloser{ReadCloser: r.Body}
 			r.Body = reqCounter
@@ -1078,6 +1077,14 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 	matchedRoute = true
 	routeID = route.ID
 	routeName = route.Name
+	if grpcReq && r.ProtoMajor >= 2 {
+		// A real gRPC call (HTTP/2) on a known route: its own deadline comes
+		// from grpc-timeout, so the server-wide read/write deadlines must not
+		// cut the stream.
+		rc := http.NewResponseController(w)
+		_ = rc.SetReadDeadline(time.Time{})
+		_ = rc.SetWriteDeadline(time.Time{})
+	}
 	upstreamID = route.UpstreamID
 
 	// OPTIONS preflight: respond with route CORS headers and 204 without proxying

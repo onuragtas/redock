@@ -121,7 +121,35 @@ func folderDir(base, folder string) string {
 	if folder == "" || strings.EqualFold(folder, inboxName) {
 		return base
 	}
-	return filepath.Join(base, "."+strings.ReplaceAll(folder, "/", "."))
+	dir := filepath.Join(base, "."+strings.ReplaceAll(folder, "/", "."))
+	// "." and "/" map to ".." — the domain directory holding every other
+	// mailbox. Such a name never resolves outside the account: it gets a path
+	// that cannot exist, so lookups fail and nothing is created or removed.
+	if filepath.Dir(dir) != filepath.Clean(base) {
+		return filepath.Join(base, ".\x00invalid")
+	}
+	return dir
+}
+
+// validFolderName reports whether an IMAP client may create, delete or
+// rename a folder by this name. Every path segment must be a real name:
+// empty, "." and ".." segments, backslashes and control characters are
+// refused, so the folder always stays inside the account's maildir.
+func validFolderName(folder string) bool {
+	if folder == "" || strings.EqualFold(folder, inboxName) {
+		return false
+	}
+	for _, seg := range strings.Split(folder, "/") {
+		if seg == "" || seg == "." || seg == ".." || strings.HasPrefix(seg, ".") {
+			return false
+		}
+	}
+	for _, r := range folder {
+		if r < 0x20 || r == 0x7f || r == '\\' {
+			return false
+		}
+	}
+	return true
 }
 
 // folderFromDir is the inverse of folderDir for a directory entry name.
@@ -163,7 +191,7 @@ func isMaildirFolder(dir string) bool {
 
 // CreateFolder adds a folder (and its parents).
 func (s *MaildirStore) CreateFolder(base, folder string) error {
-	if folder == "" || strings.EqualFold(folder, inboxName) {
+	if !validFolderName(folder) {
 		return fmt.Errorf("cannot create %q", folder)
 	}
 	dir := folderDir(base, folder)
@@ -177,6 +205,9 @@ func (s *MaildirStore) CreateFolder(base, folder string) error {
 func (s *MaildirStore) DeleteFolder(base, folder string) error {
 	if folder == "" || strings.EqualFold(folder, inboxName) {
 		return fmt.Errorf("cannot delete INBOX")
+	}
+	if !validFolderName(folder) {
+		return fmt.Errorf("invalid folder name %q", folder)
 	}
 	dir := folderDir(base, folder)
 	if !isMaildirFolder(dir) {
@@ -194,6 +225,9 @@ func (s *MaildirStore) DeleteFolder(base, folder string) error {
 func (s *MaildirStore) RenameFolder(base, from, to string) error {
 	if strings.EqualFold(from, inboxName) {
 		return fmt.Errorf("cannot rename INBOX")
+	}
+	if !validFolderName(from) || !validFolderName(to) {
+		return fmt.Errorf("invalid folder name")
 	}
 	fromDir := folderDir(base, from)
 	toDir := folderDir(base, to)

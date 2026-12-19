@@ -2004,7 +2004,8 @@
     "loginFailed": "Giriş veya kayıt başarısız.",
     "stateRequired": "state gerekli. Tünel Proxy İstemci sayfasından Bağlan'ı kullanın.",
     "baseUrlRequired": "base_url gerekli.",
-    "registrationPending": "Kayıt alındı. Yönetici onayladıktan sonra giriş yapabilirsiniz."
+    "registrationPending": "Kayıt alındı. Yönetici onayladıktan sonra giriş yapabilirsiniz.",
+    "returnsTo": "Giriş yapınca {host} adresine döneceksin. Sadece bu senin Redock adresinse devam et."
   },
   "attach": {
     "title": "Shell'e Bağlan"

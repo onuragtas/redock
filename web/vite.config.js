@@ -7,6 +7,12 @@ import { defineConfig } from "vite";
 export default defineConfig({
   base: "/",
   plugins: [vue()],
+  // vue-i18n compiles messages at runtime. JIT compilation turns them into
+  // AST interpreters instead of `new Function`, so the panel runs under a
+  // Content-Security-Policy without 'unsafe-eval'.
+  define: {
+    __INTLIFY_JIT_COMPILATION__: true,
+  },
   resolve: {
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),

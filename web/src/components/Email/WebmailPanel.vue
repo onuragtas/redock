@@ -15,9 +15,13 @@ import { useToast } from 'vue-toastification';
 import BaseButton from '@/components/BaseButton.vue';
 import BaseIcon from '@/components/BaseIcon.vue';
 import CardBoxModal from '@/components/CardBoxModal.vue';
+import MailHtmlFrame from '@/components/Email/MailHtmlFrame.vue';
+import { useDarkModeStore } from '@/stores/darkMode';
 import FormControl from '@/components/FormControl.vue';
 import FormField from '@/components/FormField.vue';
 import ApiService from '@/services/ApiService';
+
+const darkMode = useDarkModeStore();
 
 import {
   mdiAlertOctagon, mdiArchive, mdiArrowLeft, mdiAttachment, mdiCheckAll, mdiChevronDown,
@@ -968,7 +972,7 @@ watch(activeFolder, () => {
             </button>
 
             <div v-if="!collapsedMessages.has(message.uid)" class="overflow-x-auto px-4 py-4 text-sm">
-              <div v-if="message.body_html" class="wm-body prose prose-sm dark:prose-invert max-w-none" v-html="message.body_html"></div>
+              <MailHtmlFrame v-if="message.body_html" :html="message.body_html" :dark="darkMode.isEnabled" />
               <div v-else-if="message.body_plain" class="wm-body prose prose-sm dark:prose-invert max-w-none" v-html="plainToHtml(message.body_plain)"></div>
               <p v-else class="text-gray-500">{{ t('em.noContent') }}</p>
             </div>

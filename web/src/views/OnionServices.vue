@@ -1,4 +1,5 @@
 <script setup>
+import { escapeHtml } from '@/i18n'
 import BaseButton from "@/components/BaseButton.vue";
 import BaseIcon from "@/components/BaseIcon.vue";
 import CardBox from "@/components/CardBox.vue";
@@ -481,7 +482,7 @@ v-if="copyToast"
       has-cancel
       @confirm="confirmDelete"
     >
-      <p v-html="t('os.deleteConfirm', { name: selected?.name, addr: selected?.onion_address })"></p>
+      <p v-html="t('os.deleteConfirm', { name: escapeHtml(selected?.name), addr: escapeHtml(selected?.onion_address) })"></p>
     </CardBoxModal>
   </div>
 </template>

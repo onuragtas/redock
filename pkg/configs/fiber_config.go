@@ -21,5 +21,10 @@ func FiberConfig() fiber.Config {
 		// hundreds of MB) and other large multipart uploads succeed. Stays
 		// safely under int32 max so 32-bit ARM builds don't overflow.
 		BodyLimit: 1024 * 1024 * 1024, // 1 GiB
+		// Bodies are streamed, not read up front: with a 1 GiB limit, reading
+		// before any check let an anonymous client make the server allocate
+		// up to 1 GiB per connection. middleware.BodySizeGuard keeps every
+		// route but the uploads at 16 MiB before a body is read.
+		StreamRequestBody: true,
 	}
 }

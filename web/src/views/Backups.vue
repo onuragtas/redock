@@ -1,4 +1,5 @@
 <script setup>
+import { escapeHtml } from '@/i18n'
 import { ref, onMounted } from 'vue'
 import { mdiArchive, mdiBackupRestore, mdiContentSave, mdiDelete, mdiDownload, mdiRefresh, mdiUpload } from '@mdi/js'
 import SectionMain from '@/components/SectionMain.vue'
@@ -223,7 +224,7 @@ onMounted(fetchBackups)
       has-cancel
       @confirm="confirmRestore"
     >
-      <p class="mb-2" v-html="t('bk.restoreText1', { id: restoreTarget?.id })"></p>
+      <p class="mb-2" v-html="t('bk.restoreText1', { id: escapeHtml(restoreTarget?.id) })"></p>
       <p class="text-sm text-slate-500">{{ t('bk.restoreText2') }}</p>
     </CardBoxModal>
 
@@ -235,7 +236,7 @@ onMounted(fetchBackups)
       has-cancel
       @confirm="confirmDelete"
     >
-      <span v-html="t('bk.deleteConfirm', { id: deleteTarget?.id })"></span>
+      <span v-html="t('bk.deleteConfirm', { id: escapeHtml(deleteTarget?.id) })"></span>
     </CardBoxModal>
 
     <input

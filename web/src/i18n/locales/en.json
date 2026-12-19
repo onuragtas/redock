@@ -2004,7 +2004,8 @@
     "loginFailed": "Login or registration failed.",
     "stateRequired": "state is required. Use Connect from the Tunnel Proxy Client page.",
     "baseUrlRequired": "base_url is required.",
-    "registrationPending": "Registration received. You can sign in once an administrator approves it."
+    "registrationPending": "Registration received. You can sign in once an administrator approves it.",
+    "returnsTo": "After signing in you will be sent back to {host}. Continue only if that is your Redock."
   },
   "attach": {
     "title": "Attach Shell"

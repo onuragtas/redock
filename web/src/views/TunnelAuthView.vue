@@ -23,9 +23,21 @@ const state = computed(() => {
   return typeof s === "string" ? s.trim() : "";
 });
 const serverId = computed(() => route.query.server_id);
+// The tunnel server this page logs into is the server serving the page: the
+// client opens <base_url>/#/tunnel-auth. A base_url on another host is
+// refused, so a crafted link cannot make this page post typed credentials
+// somewhere else.
 const baseUrl = computed(() => {
   const u = route.query.base_url;
-  return typeof u === "string" ? (u || "").trim() : "";
+  if (typeof u !== "string" || !u.trim()) return "";
+  try {
+    const parsed = new URL(u.trim());
+    if (!["http:", "https:"].includes(parsed.protocol)) return "";
+    if (parsed.hostname !== window.location.hostname) return "";
+    return parsed.origin;
+  } catch {
+    return "";
+  }
 });
 const serverName = computed(() => {
   const n = route.query.server_name;
@@ -33,9 +45,25 @@ const serverName = computed(() => {
 });
 
 // Origin where the Redock app runs; callback must point there (tunnel-auth may run on tunnel server).
+// Only an http(s) origin is accepted (never javascript: or a path), and the
+// host is shown on the form so the user sees where the token will be sent.
 const redirectOrigin = computed(() => {
   const o = route.query.redirect_origin;
-  return typeof o === "string" ? o.trim() : "";
+  if (typeof o !== "string" || !o.trim()) return "";
+  try {
+    const parsed = new URL(o.trim());
+    if (!["http:", "https:"].includes(parsed.protocol)) return "";
+    return parsed.origin;
+  } catch {
+    return "";
+  }
+});
+const redirectHost = computed(() => {
+  try {
+    return redirectOrigin.value ? new URL(redirectOrigin.value).host : window.location.host;
+  } catch {
+    return "";
+  }
 });
 
 // Callback URL must target the Redock app backend, not the tunnel server (use redirect_origin from client).
@@ -202,6 +230,9 @@ onMounted(() => {
               />
             </FormField>
 
+            <p v-if="redirectHost" class="text-xs text-gray-500 dark:text-gray-400">
+              {{ t("ta.returnsTo", { host: redirectHost }) }}
+            </p>
             <div v-if="infoMsg" class="rounded-lg bg-blue-50 dark:bg-blue-900/20 p-3">
               <p class="text-sm text-blue-700 dark:text-blue-300">{{ infoMsg }}</p>
             </div>

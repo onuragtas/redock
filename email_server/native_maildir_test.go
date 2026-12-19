@@ -266,3 +266,34 @@ func TestReadReturnsTheStoredBytes(t *testing.T) {
 		t.Fatalf("stored bytes differ:\nwant %q\ngot  %q", body, got)
 	}
 }
+
+// A folder named "." or "/" used to resolve to the domain directory: CREATE
+// then DELETE of it removed every mailbox in the domain.
+func TestFolderNamesCannotLeaveTheAccount(t *testing.T) {
+	store, base := newTestStore(t)
+	if err := store.EnsureMailbox("example.com", "bob"); err != nil {
+		t.Fatal(err)
+	}
+	bob := store.MailboxPath("example.com", "bob")
+
+	for _, name := range []string{".", "/", "..", "a/../..", "a//b", ".hidden", "x\\y"} {
+		if err := store.CreateFolder(base, name); err == nil {
+			t.Errorf("CreateFolder(%q) succeeded", name)
+		}
+		if err := store.DeleteFolder(base, name); err == nil {
+			t.Errorf("DeleteFolder(%q) succeeded", name)
+		}
+		if err := store.RenameFolder(base, "Sent", name); err == nil {
+			t.Errorf("RenameFolder(Sent, %q) succeeded", name)
+		}
+		if dir := folderDir(base, name); filepath.Dir(dir) != filepath.Clean(base) {
+			t.Errorf("folderDir(%q) = %s, outside the account", name, dir)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(bob, "cur")); err != nil {
+		t.Fatalf("another user's mailbox is gone: %v", err)
+	}
+	if err := store.CreateFolder(base, "Projects/2026"); err != nil {
+		t.Fatalf("normal nested folder refused: %v", err)
+	}
+}

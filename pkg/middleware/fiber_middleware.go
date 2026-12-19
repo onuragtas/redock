@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	"errors"
+	"io"
 	"net"
 	"strings"
 
@@ -10,12 +12,18 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
 	"github.com/gofiber/fiber/v2/middleware/logger"
+	"github.com/gofiber/fiber/v2/middleware/recover"
 )
 
 // FiberMiddleware provide Fiber's built-in middlewares.
 // See: https://docs.gofiber.io/api/middleware
 func FiberMiddleware(a *fiber.App) {
 	a.Use(
+		// A panic in one handler must not take the whole process down: every
+		// service (gateway, DNS, mail, tunnel) runs in it.
+		recover.New(),
+		// Large bodies only where an upload is expected (see BodySizeGuard).
+		BodySizeGuard,
 		// Add CORS to each route.
 		cors.New(),
 		// Add simple logger.
@@ -31,8 +39,28 @@ func securityHeaders(c *fiber.Ctx) error {
 	c.Set("X-Frame-Options", "SAMEORIGIN")
 	c.Set("X-Content-Type-Options", "nosniff")
 	c.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	c.Set("Content-Security-Policy", panelCSP)
 	return c.Next()
 }
+
+// panelCSP limits what can run in the panel. The panel keeps its tokens in
+// localStorage, so markup that slips in (a mail body, a value shown with
+// v-html) must not be able to run script: only the panel's own bundle runs
+// ('wasm-unsafe-eval' is for the brotli decoder, not JavaScript eval).
+// Images, media and PDFs from the traffic inspector come as data:/blob:
+// URLs; the web SSH UI is framed from another port.
+const panelCSP = "default-src 'self'; " +
+	"script-src 'self' 'wasm-unsafe-eval'; " +
+	"style-src 'self' 'unsafe-inline'; " +
+	"img-src 'self' data: blob: https:; " +
+	"media-src 'self' data: blob:; " +
+	"object-src 'self' data: blob:; " +
+	"font-src 'self' data:; " +
+	"connect-src 'self' ws: wss:; " +
+	"frame-src 'self' http: https:; " +
+	"frame-ancestors 'self'; " +
+	"base-uri 'self'; " +
+	"form-action 'self'"
 
 // loggerConfig keeps the default log line (monitoring parses it) and only
 // changes what ${ip} stands for.
@@ -92,3 +120,55 @@ func IsPanelAdmin(c *fiber.Ctx) bool {
 	user, _, _ := panelUser(meta.UserID)
 	return user != nil && user.UserRole == repository.AdminRoleName
 }
+
+// MaxBodySize is the request body limit for every route but the uploads.
+const MaxBodySize = 16 << 20 // 16 MiB
+
+// uploadPaths may carry bodies up to the app's BodyLimit (backups, stack
+// repository archives).
+var uploadPaths = map[string]bool{
+	"/api/v1/backups/upload":             true,
+	"/api/v1/stacks/repositories/upload": true,
+}
+
+// BodySizeGuard refuses large request bodies before they are read. The app
+// streams request bodies (StreamRequestBody), so nothing is buffered until a
+// handler reads it; this runs first and turns away anything over
+// MaxBodySize, so an anonymous client cannot make the server hold a
+// gigabyte per connection. Bodies of unknown length (chunked) are capped the
+// same way while they are read.
+func BodySizeGuard(c *fiber.Ctx) error {
+	if uploadPaths[c.Path()] {
+		return c.Next()
+	}
+	n := c.Request().Header.ContentLength()
+	if n > MaxBodySize {
+		return c.Status(fiber.StatusRequestEntityTooLarge).JSON(fiber.Map{"error": true, "msg": "request body too large"})
+	}
+	if n == -1 { // chunked: length unknown until read
+		if stream := c.Request().BodyStream(); stream != nil {
+			c.Request().SetBodyStream(&cappedReader{r: stream, left: MaxBodySize}, -1)
+		}
+	}
+	return c.Next()
+}
+
+// cappedReader stops a chunked body after the limit.
+type cappedReader struct {
+	r    io.Reader
+	left int64
+}
+
+func (r *cappedReader) Read(p []byte) (int, error) {
+	if r.left <= 0 {
+		return 0, errBodyTooLarge
+	}
+	if int64(len(p)) > r.left {
+		p = p[:r.left]
+	}
+	n, err := r.r.Read(p)
+	r.left -= int64(n)
+	return n, err
+}
+
+var errBodyTooLarge = errors.New("request body too large")

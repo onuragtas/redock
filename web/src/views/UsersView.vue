@@ -1,4 +1,5 @@
 <script setup>
+import { escapeHtml } from '@/i18n'
 import BaseButton from '@/components/BaseButton.vue'
 import BaseIcon from '@/components/BaseIcon.vue'
 import CardBox from '@/components/CardBox.vue'
@@ -344,7 +345,7 @@ onMounted(() => {
       :has-cancel="true"
       @confirm="deleteSubmit"
     >
-      <p class="text-gray-300" v-html="t('usr.deleteConfirm', { email: selectedUser?.email })"></p>
+      <p class="text-gray-300" v-html="t('usr.deleteConfirm', { email: escapeHtml(selectedUser?.email) })"></p>
     </CardBoxModal>
   </div>
 </template>
