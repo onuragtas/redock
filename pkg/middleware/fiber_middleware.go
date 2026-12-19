@@ -20,7 +20,18 @@ func FiberMiddleware(a *fiber.App) {
 		cors.New(),
 		// Add simple logger.
 		logger.New(loggerConfig()),
+		securityHeaders,
 	)
+}
+
+// securityHeaders keeps other sites from framing the panel (clickjacking) and
+// browsers from guessing content types or leaking panel URLs as referrers.
+// HSTS is set by the gateway, which knows whether the request came over HTTPS.
+func securityHeaders(c *fiber.Ctx) error {
+	c.Set("X-Frame-Options", "SAMEORIGIN")
+	c.Set("X-Content-Type-Options", "nosniff")
+	c.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	return c.Next()
 }
 
 // loggerConfig keeps the default log line (monitoring parses it) and only

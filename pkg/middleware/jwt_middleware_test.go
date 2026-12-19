@@ -169,3 +169,22 @@ func TestTunnelTokensAreTheirOwnKind(t *testing.T) {
 		t.Error("a tunnel token verified as a panel token")
 	}
 }
+
+func TestSecurityHeaders(t *testing.T) {
+	app := fiber.New()
+	middleware.FiberMiddleware(app)
+	app.Get("/", func(c *fiber.Ctx) error { return c.SendString("ok") })
+	res, err := app.Test(httptest.NewRequest("GET", "/", nil), -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for h, want := range map[string]string{
+		"X-Frame-Options":        "SAMEORIGIN",
+		"X-Content-Type-Options": "nosniff",
+		"Referrer-Policy":        "strict-origin-when-cross-origin",
+	} {
+		if got := res.Header.Get(h); got != want {
+			t.Errorf("%s = %q, want %q", h, got, want)
+		}
+	}
+}

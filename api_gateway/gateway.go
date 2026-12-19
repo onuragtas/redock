@@ -835,6 +835,7 @@ func (g *Gateway) startLocked() error {
 			log.Printf("API Gateway: Failed to listen on %s: %v", httpsAddr, err)
 		} else {
 			httpsSrv, httpsLn := g.httpsServer, g.httpsListener
+			g.httpsUp.Store(true)
 			go func() {
 				log.Printf("API Gateway: HTTPS server listening on %s", httpsAddr)
 				if err := httpsSrv.Serve(httpsLn); err != nil && err != http.ErrServerClosed {
@@ -928,6 +929,7 @@ func (g *Gateway) stopLocked() error {
 		g.httpListener = nil
 	}
 
+	g.httpsUp.Store(false)
 	if g.httpsServer != nil {
 		if err := g.httpsServer.Shutdown(ctx); err != nil {
 			log.Printf("API Gateway: HTTPS server shutdown error: %v", err)
@@ -1087,6 +1089,22 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	routeObservability := g.isRouteObservabilityEnabled(route)
+
+	// Plain HTTP for a host the certificate covers goes to HTTPS, so passwords
+	// and tokens never cross the network unencrypted; HTTPS answers pin that
+	// with HSTS. Routes can opt out (AllowPlainHTTP).
+	if !route.AllowPlainHTTP && !grpcReq {
+		if r.TLS == nil {
+			if target, ok := g.httpsRedirectURL(r); ok {
+				statusCode = http.StatusPermanentRedirect
+				http.Redirect(lw, r, target, statusCode)
+				g.logRequest(r, clientIP, statusCode, startTime, routeID, routeName, upstreamID, "", "", routeObservability, "redirected to https", requestBodyInfo(), lw.LogInfo())
+				return
+			}
+		} else {
+			lw.Header().Set("Strict-Transport-Security", hstsValue)
+		}
+	}
 
 	// Check route-level rate limit
 	if route.RateLimitEnabled && route.RateLimitRequests > 0 {

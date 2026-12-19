@@ -617,7 +617,9 @@
     "confirmDelete": "Silmeyi Onayla",
     "deleteConfirmText": "Bu {type} öğesini silmek istediğinize emin misiniz?",
     "certIssued": "Sertifika başarıyla alındı. HTTPS artık kullanılabilir.",
-    "certError": "Sertifika hatası: "
+    "certError": "Sertifika hatası: ",
+    "allowPlainHttp": "Düz HTTP'ye izin ver",
+    "allowPlainHttpHelp": "Kapalıyken sertifikanın kapsadığı host'lara gelen HTTP istekleri HTTPS'e yönlendirilir ve HSTS eklenir."
   },
   "tps": {
     "title": "Tünel Proxy Sunucu",

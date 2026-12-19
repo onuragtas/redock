@@ -1,7 +1,13 @@
 package controllers
 
 import (
+	"strings"
+	"sync"
+	"time"
+
 	"redock/app/models"
+	"redock/pkg/middleware"
+	"redock/pkg/ratelimit"
 	"redock/pkg/repository"
 	"redock/pkg/utils"
 	"redock/platform/database"
@@ -115,21 +121,32 @@ func UserSignIn(c *fiber.Ctx) error {
 		})
 	}
 
-	// Get user by email.
-	users := memory.Where[*models.User](db, "users", "Email", signIn.Email)
-	if len(users) == 0 {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+	// Failed attempts are limited per client IP and per e-mail address; the
+	// e-mail limit is looser so an attacker cannot easily lock the admin out.
+	ip := middleware.ClientIP(c)
+	emailKey := strings.ToLower(strings.TrimSpace(signIn.Email))
+	if signInFailsPerIP.Exceeded(ip) || signInFailsPerEmail.Exceeded(emailKey) {
+		return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
 			"error": true,
-			"msg":   "user with the given email is not found",
+			"msg":   "too many failed sign-in attempts, try again later",
 		})
 	}
-	foundedUser := *users[0]
 
-	// Compare given user password with stored in found user.
-	compareUserPassword := utils.ComparePasswords(foundedUser.PasswordHash, signIn.Password)
-	if !compareUserPassword {
-		// Return, if password is not compare to stored in database.
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+	// Unknown address and wrong password get the same
+	// answer, and an unknown address still costs a bcrypt compare, so the
+	// response does not tell which addresses exist.
+	var foundedUser models.User
+	ok := false
+	if users := memory.Where[*models.User](db, "users", "Email", signIn.Email); len(users) > 0 {
+		foundedUser = *users[0]
+		ok = utils.ComparePasswords(foundedUser.PasswordHash, signIn.Password)
+	} else {
+		utils.ComparePasswords(dummyPasswordHash(), signIn.Password)
+	}
+	if !ok {
+		signInFailsPerIP.Allow(ip)
+		signInFailsPerEmail.Allow(emailKey)
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
 			"error": true,
 			"msg":   "wrong user email address or password",
 		})
@@ -300,4 +317,21 @@ func Menus(c *fiber.Ctx) error {
 		"msg":   nil,
 		"data":  items,
 	})
+}
+
+// Failed panel sign-ins allowed per window. Package variables so tests can
+// reset them.
+var (
+	signInFailsPerIP    = ratelimit.New(10, 15*time.Minute)
+	signInFailsPerEmail = ratelimit.New(30, 15*time.Minute)
+
+	dummyHashOnce sync.Once
+	dummyHash     string
+)
+
+// dummyPasswordHash is compared against when the address is unknown, so a
+// miss takes as long as a wrong password.
+func dummyPasswordHash() string {
+	dummyHashOnce.Do(func() { dummyHash = utils.GeneratePassword("redock-dummy-password") })
+	return dummyHash
 }

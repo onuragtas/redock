@@ -617,7 +617,9 @@
     "confirmDelete": "Confirm Delete",
     "deleteConfirmText": "Are you sure you want to delete this {type}?",
     "certIssued": "Certificate issued successfully. HTTPS is now available.",
-    "certError": "Certificate error: "
+    "certError": "Certificate error: ",
+    "allowPlainHttp": "Allow plain HTTP",
+    "allowPlainHttpHelp": "Off: HTTP requests for a host the certificate covers are redirected to HTTPS and get HSTS."
   },
   "tps": {
     "title": "Tunnel Proxy Server",
