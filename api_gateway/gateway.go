@@ -1027,7 +1027,15 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 
 	defer func() {
 		if trackClient {
-			g.trackClientActivity(clientIP, r.URL.Path, routeID, statusCode, matchedRoute)
+			// A scanner hunting for secrets (/.env, /.git/config, *.md) on a
+			// host we do serve hits a route and gets a 404 from the upstream,
+			// so it never counted toward auto-block. Count such a probe as a
+			// miss.
+			counted := matchedRoute
+			if counted && statusCode == http.StatusNotFound && isProbePath(r.URL.Path) {
+				counted = false
+			}
+			g.trackClientActivity(clientIP, r.URL.Path, routeID, statusCode, counted)
 		}
 	}()
 

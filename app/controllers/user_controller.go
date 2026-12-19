@@ -88,9 +88,13 @@ func CreateUser(c *fiber.Ctx) error {
 		})
 	}
 
+	hash := utils.GeneratePassword(req.Password)
+	if hash == "" { // over bcrypt's 72 bytes (non-ASCII can pass max=72)
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "msg": "password is too long"})
+	}
 	user := &models.User{
 		Email:        req.Email,
-		PasswordHash: utils.GeneratePassword(req.Password),
+		PasswordHash: hash,
 		UserStatus:   1,
 		UserRole:     req.UserRole,
 		AllowedMenus: req.AllowedMenus,

@@ -12,12 +12,13 @@ func GeneratePassword(p string) string {
 	// Normalize password from string to []byte.
 	bytePwd := NormalizePassword(p)
 
-	// MinCost is just an integer constant provided by the bcrypt package
-	// along with DefaultCost & MaxCost. The cost can be any value
-	// you want provided it isn't lower than the MinCost (4).
-	hash, err := bcrypt.GenerateFromPassword(bytePwd, bcrypt.MinCost)
+	// DefaultCost (10): MinCost (4) made a leaked hash cheap to crack.
+	// Existing MinCost hashes still verify; the cost is read from the hash.
+	hash, err := bcrypt.GenerateFromPassword(bytePwd, bcrypt.DefaultCost)
 	if err != nil {
-		return err.Error()
+		// Over 72 bytes (callers validate this first). Never store the error
+		// text as if it were a hash; an empty hash matches no password.
+		return ""
 	}
 
 	// GenerateFromPassword returns a byte slice so we need to

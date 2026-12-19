@@ -184,7 +184,7 @@ func (c *SMTPClient) buildMIMEMessage(msg *EmailMessage) ([]byte, error) {
 
 		for key, values := range headers {
 			for _, value := range values {
-				fmt.Fprintf(&buf, "%s: %s\r\n", key, value)
+				fmt.Fprintf(&buf, "%s: %s\r\n", key, headerSafe(value))
 			}
 		}
 		buf.WriteString("\r\n")
@@ -212,7 +212,7 @@ func (c *SMTPClient) buildMIMEMessage(msg *EmailMessage) ([]byte, error) {
 
 		for key, values := range headers {
 			for _, value := range values {
-				fmt.Fprintf(&buf, "%s: %s\r\n", key, value)
+				fmt.Fprintf(&buf, "%s: %s\r\n", key, headerSafe(value))
 			}
 		}
 		buf.WriteString("\r\n")
@@ -264,4 +264,17 @@ func formatFrom(name, address string) string {
 		return address
 	}
 	return (&mail.Address{Name: name, Address: address}).String()
+}
+
+// headerSafe keeps a header value on one line. Values can come from received
+// mail (an auto-reply copies the Subject, which RFC 2047 decoding can turn
+// into raw CR/LF): left as they are, they would add headers or a whole body
+// to a message we sign with the domain's DKIM key.
+func headerSafe(v string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == 0 {
+			return ' '
+		}
+		return r
+	}, v)
 }

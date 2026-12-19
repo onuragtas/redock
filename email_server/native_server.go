@@ -261,6 +261,7 @@ func (n *NativeServer) Start() error {
 			imapSrv.Enable(idle.NewExtension())
 			imapSrv.ErrorLog = &mailLogger{manager: m, service: "imap"}
 			imapSrv.TLSConfig = tlsConfig
+			limitIMAP(imapSrv, cfg)
 			imapSrv.AllowInsecureAuth = !cfg.STARTTLSRequired
 			if l, err := listenIMAP(m, cfg.IMAPPort, "imap", "starttls", imapSrv, false); err != nil {
 				return fail(err)
@@ -274,6 +275,7 @@ func (n *NativeServer) Start() error {
 			imapsSrv.Enable(idle.NewExtension())
 			imapsSrv.ErrorLog = &mailLogger{manager: m, service: "imaps"}
 			imapsSrv.TLSConfig = tlsConfig
+			limitIMAP(imapsSrv, cfg)
 			if l, err := listenIMAP(m, cfg.IMAPsPort, "imaps", "implicit", imapsSrv, true); err != nil {
 				return fail(err)
 			} else if l != nil {
@@ -641,4 +643,17 @@ func errorsAs(err error, target any) bool { return errors.As(err, target) }
 func (m *EmailManager) workDir() string {
 	// dataPath is <workDir>/data/email, so two levels up is the work dir.
 	return strings.TrimSuffix(strings.TrimSuffix(m.dataPath, "/email"), "/data")
+}
+
+// limitIMAP bounds what one IMAP client can make the server hold. Without a
+// literal limit, a client could announce {4294967295} before logging in and
+// the server would allocate that much; without AutoLogout an idle
+// connection never ended.
+func limitIMAP(srv *server.Server, cfg EmailServerConfig) {
+	maxMB := cfg.MaxMessageSize
+	if maxMB <= 0 {
+		maxMB = 50
+	}
+	srv.MaxLiteralSize = uint32(maxMB * 1024 * 1024)
+	srv.AutoLogout = server.MinAutoLogout
 }

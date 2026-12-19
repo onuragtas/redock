@@ -219,17 +219,22 @@ type tracedListener struct {
 }
 
 func (l *tracedListener) Accept() (net.Conn, error) {
-	conn, err := l.Listener.Accept()
-	if err != nil {
-		return nil, err
-	}
-
-	host, port := splitHostPort(conn.RemoteAddr())
-
-	// A blocked or too-eager address never gets a protocol conversation.
-	if !l.manager.allowConnection(l.service, host) {
-		conn.Close()
-		return l.Accept()
+	var conn net.Conn
+	var host, port string
+	// A blocked or too-eager address never gets a protocol conversation. This
+	// is a loop, not a recursive call: a blocked client opening connection
+	// after connection used to grow the stack until the process died.
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		host, port = splitHostPort(c.RemoteAddr())
+		if l.manager.allowConnection(l.service, host) {
+			conn = c
+			break
+		}
+		c.Close()
 	}
 
 	id := connectionCounter.Add(1)

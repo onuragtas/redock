@@ -63,6 +63,9 @@ func UserSignUp(c *fiber.Ctx) error {
 	user := &models.User{}
 	user.Email = signUp.Email
 	user.PasswordHash = utils.GeneratePassword(signUp.Password)
+	if user.PasswordHash == "" { // over bcrypt's 72 bytes (non-ASCII can pass max=72)
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "msg": "password is too long"})
+	}
 	user.UserStatus = 1
 	user.UserRole = repository.AdminRoleName // İlk kullanıcı her zaman admin
 

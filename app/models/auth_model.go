@@ -3,7 +3,7 @@ package models
 // SignUp struct to describe register (sadece ilk kullanıcı; role sunucuda admin yapılır).
 type SignUp struct {
 	Email    string `json:"email" validate:"required,email,lte=255"`
-	Password string `json:"password" validate:"required,lte=255"`
+	Password string `json:"password" validate:"required,min=8,max=72"` // bcrypt reads at most 72 bytes
 	UserRole string `json:"user_role" validate:"omitempty,lte=25"` // ilk kayıtta kullanılmaz
 }
 
@@ -16,7 +16,7 @@ type SignIn struct {
 // CreateUserRequest admin tarafından yeni kullanıcı eklemek için.
 type CreateUserRequest struct {
 	Email        string   `json:"email" validate:"required,email,lte=255"`
-	Password     string   `json:"password" validate:"required,lte=255"`
+	Password     string   `json:"password" validate:"required,min=8,max=72"` // bcrypt reads at most 72 bytes
 	UserRole     string   `json:"user_role" validate:"required,oneof=admin user"`
 	AllowedMenus []string `json:"allowed_menus,omitempty"`
 }

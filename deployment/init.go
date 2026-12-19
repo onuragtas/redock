@@ -2,11 +2,11 @@ package deployment
 
 import (
 	"context"
-	"crypto/md5"
-	"fmt"
+	"encoding/base64"
 	"io"
 	"log"
 	"os"
+	"os/exec"
 	docker_manager "redock/docker-manager"
 	"strings"
 	"sync"
@@ -100,10 +100,10 @@ func (d *Deployment) LoadConfigUnsafe() error {
 	projectEntities := memory.FindAll[*DeploymentProjectEntity](db, "deployment_projects")
 
 	d.Config = Config{
-		Username:  settings.Username,
-		Token:     settings.Token,
-		Settings:  Settings{CheckTime: settings.CheckTime},
-		Projects:  projectEntities,
+		Username: settings.Username,
+		Token:    settings.Token,
+		Settings: Settings{CheckTime: settings.CheckTime},
+		Projects: projectEntities,
 	}
 	if d.Config.Settings.CheckTime <= 0 {
 		d.Config.Settings.CheckTime = 60
@@ -163,7 +163,6 @@ func (d *Deployment) Shutdown() {
 
 func (d *Deployment) Deploy(project *DeploymentProjectEntity) {
 	auth := d.getAuthForProject(project)
-	username, token := d.getCredentialsForProject(project)
 
 	_, err := git.PlainClone(project.Path, false, &git.CloneOptions{
 		ReferenceName: plumbing.NewBranchReferenceName(project.Branch),
@@ -177,7 +176,11 @@ func (d *Deployment) Deploy(project *DeploymentProjectEntity) {
 		return
 	}
 
-	d.Cmd.RunCommand(project.Path, "git", "remote", "set-url", "origin", "https://"+username+":"+token+"@"+strings.ReplaceAll(project.Url, "https://", ""))
+	// The remote URL carries no credentials: a token in it ended up in
+	// .git/config (world-readable, and served if the project is a web root)
+	// and in the process list. This also cleans up a URL an older version
+	// wrote. The CLI pull below gets the token through its environment.
+	d.Cmd.RunCommand(project.Path, "git", "remote", "set-url", "origin", project.Url)
 
 	spec := "refs/heads/" + project.Branch + ":refs/remotes/origin/" + project.Branch
 
@@ -244,7 +247,8 @@ func (d *Deployment) Deploy(project *DeploymentProjectEntity) {
 	} else if project.Check != "" {
 		path, err := d.CreateScript(project.Path+"check", project.Check)
 		if err == nil {
-			out, _ := d.Cmd.Run(path)
+			out, _ := d.Cmd.Run(path) // bash <path>
+			os.Remove(path)
 			if strings.Contains(string(out), "start_deployment") {
 				d.Checkout(project)
 				d.RunScript(project)
@@ -259,8 +263,8 @@ func (d *Deployment) Deploy(project *DeploymentProjectEntity) {
 func (d *Deployment) RunScript(project *DeploymentProjectEntity) {
 	path, err := d.CreateScript(project.Path+"script", project.Script)
 	if err == nil {
-		d.Cmd.RunCommand(project.Path, "chmod", "+x", path)
-		d.Cmd.RunCommand(project.Path, "bash", "-c", path)
+		d.Cmd.RunCommand(project.Path, "bash", path)
+		os.Remove(path)
 	}
 }
 
@@ -270,7 +274,36 @@ func (d *Deployment) Checkout(project *DeploymentProjectEntity) {
 	d.Cmd.RunCommand(project.Path, "git", "checkout", "master")
 	d.Cmd.RunCommand(project.Path, "git", "branch", "-D", project.Branch)
 	d.Cmd.RunCommand(project.Path, "git", "checkout", project.Branch)
-	d.Cmd.RunCommand(project.Path, "git", "pull")
+	username, token := d.getCredentialsForProject(project)
+	if err := gitWithToken(project.Path, username, token, "pull"); err != nil {
+		log.Println("deployment: git pull:", err)
+	}
+}
+
+// gitWithToken runs git with HTTP credentials passed as an Authorization
+// header through GIT_CONFIG_* environment variables. Unlike a URL or a -c
+// argument, the environment of a root process is not visible to other users
+// (ps shows arguments, /proc/<pid>/environ is owner-only) and nothing is
+// written to .git/config.
+func gitWithToken(dir, username, token string, args ...string) error {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.Env = os.Environ()
+	if token != "" {
+		if username == "" {
+			username = "x-access-token"
+		}
+		basic := base64.StdEncoding.EncodeToString([]byte(username + ":" + token))
+		cmd.Env = append(cmd.Env,
+			"GIT_CONFIG_COUNT=1",
+			"GIT_CONFIG_KEY_0=http.extraHeader",
+			"GIT_CONFIG_VALUE_0=Authorization: Basic "+basic,
+			"GIT_TERMINAL_PROMPT=0",
+		)
+	}
+	return cmd.Run()
 }
 
 func (d *Deployment) GetList() []*DeploymentProjectEntity {
@@ -394,13 +427,16 @@ func (d *Deployment) SetCredentials(username, token string, checkTime *int) erro
 }
 
 func (d *Deployment) CreateScript(projectPath, scriptContent string) (string, error) {
-	hash := md5.Sum([]byte(projectPath))
-	scriptPath := fmt.Sprintf("%s/deploy_script_%x.sh", os.TempDir(), hash)
-
-	file, err := os.Create(scriptPath)
+	// A fresh, randomly named, owner-only file (O_EXCL) for every run. The
+	// old name was derived from the project path, in the shared temp dir,
+	// so another local user could create it first and have root run their
+	// code; its contents (which may hold secrets) were world-readable too.
+	// The caller removes it after the run.
+	file, err := os.CreateTemp("", "deploy_script_*.sh")
 	if err != nil {
 		return "", err
 	}
+	scriptPath := file.Name()
 
 	if _, err := file.WriteString(scriptContent); err != nil {
 		file.Close()

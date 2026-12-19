@@ -201,11 +201,13 @@ func requestTunnelCertificate(gw *api_gateway.Gateway, fullDomain string) {
 	}
 
 	time.Sleep(15 * time.Second)
-	if err := gw.RequestCertificate(); err != nil {
-		log.Printf("tunnel_server: request certificate for %s: %v", fullDomain, err)
-		return
-	}
-	log.Printf("tunnel_server: Let's Encrypt certificate updated to include %s", fullDomain)
+	// Only re-issue when the certificate does not cover the domain yet, and
+	// never two at once. Re-issuing unconditionally let a tunnel user burn
+	// the server's Let's Encrypt rate limits (5 duplicate certificates a
+	// week) by calling renew in a loop — for every host on the certificate,
+	// the panel's included.
+	gw.ReissueCertificateIfNeeded()
+	log.Printf("tunnel_server: certificate checked for %s", fullDomain)
 }
 
 // SetTunnelRouteHostRewrite updates the HTTP route's HostRewrite for the tunnel domain (only for http/https). Empty string clears the override.

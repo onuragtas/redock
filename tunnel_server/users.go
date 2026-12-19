@@ -14,7 +14,7 @@ import (
 
 const (
 	minTunnelPasswordLen = 10
-	maxTunnelPasswordLen = 128
+	maxTunnelPasswordLen = 72 // bcrypt reads at most 72 bytes
 	// maxPendingTunnelUsers caps registrations waiting for approval, so an open
 	// registration form cannot be used to fill the database.
 	maxPendingTunnelUsers = 50

@@ -5,8 +5,13 @@ import (
 	"context"
 	"fmt"
 
+	"redock/app/models"
 	docker_manager "redock/docker-manager"
 	"redock/docker-manager/stacks"
+	"redock/pkg/repository"
+	"redock/pkg/utils"
+	"redock/platform/database"
+	"redock/platform/memory"
 
 	"github.com/gofiber/fiber/v2"
 )
@@ -32,6 +37,9 @@ func StacksCatalog(c *fiber.Ctx) error {
 		return stacksErr(c, err)
 	}
 	specs, syncErrs := m.Catalog()
+	if !requestIsAdmin(c) {
+		specs = redactSpecsForViewer(specs)
+	}
 	errMap := map[string]string{}
 	for name, e := range syncErrs {
 		errMap[name] = e.Error()
@@ -373,3 +381,40 @@ func StacksSaveDevEnvSettings(c *fiber.Ctx) error {
 // the stacks engine transparently: docker_manager writes the config files into
 // the shared dirs (etc/nginx, httpd/sites-enabled) that stacks nginx/httpd
 // mount, and delegates container restarts + xdebug.ini regeneration to stacks.
+
+// redactSpecsForViewer hides what a non-admin may not read. Env values are
+// resolved from the repositories' .env files and the global .env (database
+// root passwords and the like), and commands may carry them too; only an
+// admin can see or change those through /stacks/env.
+func redactSpecsForViewer(specs []stacks.ServiceSpec) []stacks.ServiceSpec {
+	out := make([]stacks.ServiceSpec, len(specs))
+	for i, s := range specs {
+		if len(s.Env) > 0 {
+			env := make(map[string]string, len(s.Env))
+			for k := range s.Env {
+				env[k] = "***"
+			}
+			s.Env = env
+		}
+		s.Command = nil
+		s.Entrypoint = nil
+		s.Healthcheck = nil
+		out[i] = s
+	}
+	return out
+}
+
+// requestIsAdmin reports whether the panel user behind this request is an
+// admin (role read from the database, not from the token).
+func requestIsAdmin(c *fiber.Ctx) bool {
+	meta, err := utils.ExtractTokenMetadata(c)
+	if err != nil {
+		return false
+	}
+	db := database.GetMemoryDB()
+	if db == nil {
+		return false
+	}
+	u, err := memory.FindByID[*models.User](db, "users", uint(meta.UserID))
+	return err == nil && u != nil && u.UserRole == repository.AdminRoleName
+}

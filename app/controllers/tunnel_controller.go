@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"redock/email_server"
 	"redock/pkg/middleware"
+	"redock/pkg/ratelimit"
 	"redock/pkg/utils"
 	"redock/tunnel_server"
 	"redock/tunnel_server/client"
@@ -274,6 +275,11 @@ func TunnelRenew(c *fiber.Ctx) error {
 			"msg":   "Authorization: Bearer <token> required (tunnel token or Redock JWT)",
 		})
 	}
+	// Each renew tears down and re-adds the domain's gateway routes and calls
+	// Cloudflare: a tunnel user gets a few per hour, not a loop.
+	if !isAdmin && !tunnelRenewsPerUser.Allow(strconv.FormatUint(uint64(userID), 10)) {
+		return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"error": true, "msg": "too many renew requests, try again later"})
+	}
 	var body struct {
 		ID     uint   `json:"id"`
 		Domain string `json:"domain"`
@@ -439,19 +445,19 @@ func TunnelServerListDomains(c *fiber.Ctx) error {
 		}
 		item := fiber.Map{
 			"id":             d.ID,
-			"subdomain":     d.Subdomain,
-			"full_domain":   d.FullDomain,
-			"port":          d.Port,
-			"protocol":      d.Protocol,
-			"created_at":    d.CreatedAt,
-			"started":       started,
-			"user_id":       d.UserID,
-			"owner_email":   ownerEmail,
-			"owner_label":   ownerLabel,
-			"active":          active,
-			"bound_user_id":   boundUserID,
-			"status":          domainStatusLabel(active, started),
-			"status_summary":  domainStatusSummary(active, started),
+			"subdomain":      d.Subdomain,
+			"full_domain":    d.FullDomain,
+			"port":           d.Port,
+			"protocol":       d.Protocol,
+			"created_at":     d.CreatedAt,
+			"started":        started,
+			"user_id":        d.UserID,
+			"owner_email":    ownerEmail,
+			"owner_label":    ownerLabel,
+			"active":         active,
+			"bound_user_id":  boundUserID,
+			"status":         domainStatusLabel(active, started),
+			"status_summary": domainStatusSummary(active, started),
 		}
 		if d.LastUsedAt != nil {
 			item["last_used_at"] = d.LastUsedAt
@@ -757,8 +763,8 @@ func TunnelProxyDomainsList(c *fiber.Ctx) error {
 		return c.Status(res.StatusCode).Send(res.Body)
 	}
 	var out struct {
-		Error bool          `json:"error"`
-		Data  []fiber.Map   `json:"data"`
+		Error bool        `json:"error"`
+		Data  []fiber.Map `json:"data"`
 	}
 	if err := json.Unmarshal(res.Body, &out); err != nil {
 		c.Set("Content-Type", res.ContentType)
@@ -836,8 +842,8 @@ func TunnelProxyList(c *fiber.Ctx) error {
 	}
 	// Enrich "started" from local proxy clients
 	var out struct {
-		Error bool          `json:"error"`
-		Data  []fiber.Map   `json:"data"`
+		Error bool        `json:"error"`
+		Data  []fiber.Map `json:"data"`
 	}
 	if err := json.Unmarshal(res.Body, &out); err != nil {
 		c.Set("Content-Type", res.ContentType)
@@ -1493,3 +1499,6 @@ func validTunnelProtocol(p string) bool {
 	}
 	return true
 }
+
+// tunnelRenewsPerUser caps POST /tunnel/renew per tunnel user.
+var tunnelRenewsPerUser = ratelimit.New(10, time.Hour)

@@ -3,6 +3,7 @@ package dns_server
 import (
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -46,9 +47,20 @@ func (u *UpstreamManager) Query(msg *dns.Msg) (*dns.Msg, error) {
 			continue
 		}
 
-		response, _, err := u.client.Exchange(msg, upstream)
+		// A fresh random ID per upstream query. Forwarding the client's own ID
+		// meant whoever triggered the query knew it, leaving only the source
+		// port to guess when spoofing an answer into the shared cache. The
+		// answer must also be for the question we asked.
+		out := msg.Copy()
+		out.Id = dns.Id()
+		response, _, err := u.client.Exchange(out, upstream)
+		if err == nil && response != nil && !sameQuestion(out, response) {
+			err = fmt.Errorf("upstream %s answered a different question", upstream)
+			response = nil
+		}
 
 		if err == nil && response != nil {
+			response.Id = msg.Id
 			// Success - reset failure count
 			u.mutex.Lock()
 			u.failureMap[upstream] = 0
@@ -169,4 +181,18 @@ type UpstreamHealth struct {
 	Failures    int       `json:"failures"`
 	LastAttempt time.Time `json:"last_attempt"`
 	InCooldown  bool      `json:"in_cooldown"`
+}
+
+// sameQuestion reports whether resp answers exactly the question of q.
+func sameQuestion(q, resp *dns.Msg) bool {
+	if len(q.Question) != len(resp.Question) {
+		return false
+	}
+	for i := range q.Question {
+		a, b := q.Question[i], resp.Question[i]
+		if a.Qtype != b.Qtype || a.Qclass != b.Qclass || !strings.EqualFold(a.Name, b.Name) {
+			return false
+		}
+	}
+	return true
 }

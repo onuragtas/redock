@@ -318,12 +318,19 @@ func handleConnection(raw net.Conn) {
 
 	// Auth: first line = tunnel token. The handshake and this line must both
 	// arrive within daemonHandshakeTimeout.
+	// ReadSlice, not ReadString: ReadString keeps growing past the buffer
+	// size, so a client could stream bytes without a newline and make the
+	// server hold all of them until the handshake deadline. ReadSlice stops
+	// at maxAuthLineLen with bufio.ErrBufferFull.
 	br := bufio.NewReaderSize(conn, maxAuthLineLen)
-	line, err := br.ReadString('\n')
+	lineBytes, err := br.ReadSlice('\n')
 	if err != nil {
+		if err == bufio.ErrBufferFull {
+			recordDaemonAuthFailure(ip)
+		}
 		return
 	}
-	token := strings.TrimSpace(line)
+	token := strings.TrimSpace(string(lineBytes))
 	principal, err := ValidateTunnelToken(token)
 	if token == "" || err != nil {
 		recordDaemonAuthFailure(ip)

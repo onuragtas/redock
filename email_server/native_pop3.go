@@ -85,7 +85,7 @@ func (p *pop3Session) reply(format string, args ...any) {
 func (p *pop3Session) loop() {
 	for {
 		_ = p.conn.SetReadDeadline(time.Now().Add(pop3Timeout))
-		line, err := p.reader.ReadString('\n')
+		line, err := readPOP3Line(p.reader)
 		if err != nil {
 			return
 		}
@@ -441,4 +441,31 @@ func (p *pop3Session) handleQuit() {
 	}
 	p.reply("+OK %d messages deleted, bye", removed)
 	_ = p.writer.Flush()
+}
+
+// maxPOP3Line bounds one command line. RFC 1939 allows 255 octets for a
+// command; anything far beyond that is not a client but someone trying to
+// make the server buffer without end before logging in.
+const maxPOP3Line = 4096
+
+var errPOP3LineTooLong = errors.New("pop3: command line too long")
+
+// readPOP3Line reads up to and including '\n', refusing lines over
+// maxPOP3Line (bufio.Reader.ReadString has no limit).
+func readPOP3Line(r *bufio.Reader) (string, error) {
+	var buf []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		buf = append(buf, chunk...)
+		if len(buf) > maxPOP3Line {
+			return "", errPOP3LineTooLong
+		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		return string(buf), nil
+	}
 }
