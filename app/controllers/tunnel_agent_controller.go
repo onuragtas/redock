@@ -268,8 +268,17 @@ func applyAssignmentBody(a *tunnel_server.TunnelAgentAssignment, b *agentAssignm
 	}
 	if b.TTLMinutes != nil {
 		a.ExpiresAt = tunnel_server.ClampAssignmentTTL(time.Duration(*b.TTLMinutes) * time.Minute)
+	} else if a.Enabled && a.AutoConnect && a.Expired() {
+		// Re-opening an assignment whose window already ended, without a new
+		// TTL: "keep the current window" would close it again on the next
+		// cleanup pass, seconds later. Start a fresh default window instead.
+		a.ExpiresAt = tunnel_server.ClampAssignmentTTL(defaultReopenTTL)
 	}
 }
+
+// defaultReopenTTL is the window given to an expired assignment that is
+// opened again without an explicit ttl_minutes (same as the UI's default).
+const defaultReopenTTL = 60 * time.Minute
 
 func assignmentTargets(a *tunnel_server.TunnelAgentAssignment) string {
 	var parts []string
