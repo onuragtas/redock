@@ -1981,6 +1981,9 @@ func (g *Gateway) trackClientActivity(ip, path, routeID string, statusCode int, 
 // applyAutoBlock blocks ip under the write lock once it crossed the
 // no-route threshold (re-checked there, since other requests may race).
 func (g *Gateway) applyAutoBlock(ip string, cfg clientTrackingSettings) {
+	if isSelfAddress(ip) {
+		return
+	}
 	g.clientStatsMu.Lock()
 	tracker, ok := g.clientStats[ip]
 	if !ok || tracker.consecutiveMisses < cfg.noRouteThreshold {
