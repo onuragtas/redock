@@ -52,7 +52,7 @@ func setupTunnelRoutes(t *testing.T) tunnelFixture {
 	must(memory.Create[*models.User](db, "users", admin))
 	must(memory.Create[*models.User](db, "users", user))
 	panelTok := func(id uint) string {
-		tok, err := utils.GenerateNewTokens(int(id), nil)
+		tok, err := utils.GenerateNewTokens(int(id), 0, nil)
 		must(err)
 		return tok.Access
 	}

@@ -30,7 +30,7 @@ func RenewTokens(c *fiber.Ctx) error {
 	}
 
 	// Refresh token'ı doğrula (imza + süre); user_id döner. Expire veya hatalıysa 401.
-	userID, err := utils.ParseRefreshToken(renew.RefreshToken)
+	userID, tokenVersion, err := utils.ParseRefreshToken(renew.RefreshToken)
 	if err != nil {
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
 			"error": true,
@@ -60,6 +60,12 @@ func RenewTokens(c *fiber.Ctx) error {
 			"msg":   "account disabled",
 		})
 	}
+	if foundedUser.TokenVersion != tokenVersion {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+			"error": true,
+			"msg":   "unauthorized, your session was ended earlier",
+		})
+	}
 
 	credentials, err := utils.GetCredentialsByRole(foundedUser.UserRole)
 	if err != nil {
@@ -69,7 +75,7 @@ func RenewTokens(c *fiber.Ctx) error {
 		})
 	}
 
-	tokens, err := utils.GenerateNewTokens(userID, credentials)
+	tokens, err := utils.GenerateNewTokens(userID, foundedUser.TokenVersion, credentials)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": true,

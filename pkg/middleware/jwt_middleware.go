@@ -48,14 +48,16 @@ func panelUserOnly(c *fiber.Ctx) error {
 	if !ok {
 		return unauthorized(c, "invalid token")
 	}
-	if user, status, msg := panelUser(id); user == nil {
+	if user, status, msg := panelUser(id, utils.ClaimTokenVersion(claims)); user == nil {
 		return c.Status(status).JSON(fiber.Map{"error": true, "msg": msg})
 	}
 	return c.Next()
 }
 
 // panelUser looks a token's user up; when it is not there, the answer to give (status, message).
-func panelUser(id int) (*models.User, int, string) {
+// tv is the token's version: a token from before the user signed out (or
+// was disabled) carries an older one and is refused.
+func panelUser(id, tv int) (*models.User, int, string) {
 	db := database.GetMemoryDB()
 	if db == nil {
 		return nil, fiber.StatusInternalServerError, "database not initialized"
@@ -69,6 +71,9 @@ func panelUser(id int) (*models.User, int, string) {
 	}
 	if user.Disabled() {
 		return nil, fiber.StatusUnauthorized, "account disabled"
+	}
+	if user.TokenVersion != tv {
+		return nil, fiber.StatusUnauthorized, "session ended, sign in again"
 	}
 	return user, 0, ""
 }
@@ -100,12 +105,12 @@ func AdminOnly() func(*fiber.Ctx) error {
 		if err != nil {
 			return unauthorized(c, err.Error())
 		}
-		return requireAdmin(c, claims.UserID)
+		return requireAdmin(c, claims.UserID, claims.TokenVersion)
 	}
 }
 
-func requireAdmin(c *fiber.Ctx, id int) error {
-	user, status, msg := panelUser(id)
+func requireAdmin(c *fiber.Ctx, id, tv int) error {
+	user, status, msg := panelUser(id, tv)
 	if user == nil {
 		if status == fiber.StatusUnauthorized {
 			status = fiber.StatusForbidden
@@ -142,6 +147,6 @@ func WebSocketAccessToken() func(*fiber.Ctx) error {
 		if !ok {
 			return unauthorized(c, "invalid or missing access token")
 		}
-		return requireAdmin(c, id)
+		return requireAdmin(c, id, utils.ClaimTokenVersion(claims))
 	}
 }

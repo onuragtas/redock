@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -782,6 +783,12 @@ func (g *Gateway) startLocked() error {
 	g.refreshServicesAndRoutes()
 	g.refreshClientSecurity()
 	g.stopChan = make(chan struct{})
+	if kf := g.config.TLSKeyFile; kf != "" {
+		// Keys written by older versions are 0644; tighten them on start.
+		if fi, err := os.Stat(kf); err == nil && fi.Mode().Perm()&0077 != 0 {
+			_ = os.Chmod(kf, 0600)
+		}
+	}
 
 	to := g.resolveTimeouts()
 

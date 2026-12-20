@@ -44,7 +44,7 @@ func setupHostRoutes(t *testing.T) hostFixture {
 		must(memory.Create[*models.User](db, "users", u))
 	}
 	tok := func(id uint) string {
-		tk, err := utils.GenerateNewTokens(int(id), nil)
+		tk, err := utils.GenerateNewTokens(int(id), 0, nil)
 		must(err)
 		return tk.Access
 	}

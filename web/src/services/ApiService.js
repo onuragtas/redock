@@ -329,6 +329,10 @@ class ApiService {
     return await this.get('/api/v1/users/menu-options');
   }
 
+  static async signOut() {
+    return await this.post('/api/v1/user/sign/out', {})
+  }
+
   static logout() {
     ApiService.clearJWT();
     // Tunnel token'ı Redock logout'ta silmiyoruz; kullanıcı tekrar giriş yapsa tunnel tarafı değişmez.

@@ -11,6 +11,14 @@ import (
 const udpBufferSize = 64 * 1024
 const udpSessionIdleTimeout = 2 * time.Minute
 
+// Each new client address costs a backend socket and a goroutine for up to
+// udpSessionIdleTimeout, and UDP source addresses are cheap to forge, so the
+// session table is bounded per route and per client IP.
+const (
+	udpMaxSessionsPerRoute = 1024
+	udpMaxSessionsPerIP    = 64
+)
+
 // runUDPRoute listens on route.ListenPort (UDP) and forwards packets to the backend service.
 // Client address is preserved: responses from backend are sent back to the originating client.
 func (g *Gateway) runUDPRoute(route UDPRoute, stopChan <-chan struct{}) {
@@ -51,6 +59,7 @@ func (g *Gateway) runUDPRoute(route UDPRoute, stopChan <-chan struct{}) {
 	}
 	var sessionsMu sync.Mutex
 	sessions := make(map[string]*udpSession)
+	perIP := make(map[string]int)
 
 	readBuf := make([]byte, udpBufferSize)
 	for {
@@ -77,6 +86,11 @@ func (g *Gateway) runUDPRoute(route UDPRoute, stopChan <-chan struct{}) {
 		sessionsMu.Lock()
 		sess, exists := sessions[key]
 		if !exists {
+			ipKey := clientAddr.IP.String()
+			if len(sessions) >= udpMaxSessionsPerRoute || perIP[ipKey] >= udpMaxSessionsPerIP {
+				sessionsMu.Unlock()
+				continue
+			}
 			backendConn, err := net.DialUDP("udp", nil, backendAddr)
 			if err != nil {
 				sessionsMu.Unlock()
@@ -85,12 +99,16 @@ func (g *Gateway) runUDPRoute(route UDPRoute, stopChan <-chan struct{}) {
 			}
 			sess = &udpSession{conn: backendConn, clientAddr: clientAddr}
 			sessions[key] = sess
+			perIP[ipKey]++
 			// Goroutine: read from backend, forward to client
-			go func(s *udpSession, k string) {
+			go func(s *udpSession, k, ipKey string) {
 				defer func() {
 					s.conn.Close()
 					sessionsMu.Lock()
 					delete(sessions, k)
+					if perIP[ipKey]--; perIP[ipKey] <= 0 {
+						delete(perIP, ipKey)
+					}
 					sessionsMu.Unlock()
 				}()
 				buf := make([]byte, udpBufferSize)
@@ -106,7 +124,7 @@ func (g *Gateway) runUDPRoute(route UDPRoute, stopChan <-chan struct{}) {
 						}
 					}
 				}
-			}(sess, key)
+			}(sess, key, ipKey)
 		}
 		sessionsMu.Unlock()
 

@@ -117,7 +117,7 @@ func IsPanelAdmin(c *fiber.Ctx) bool {
 	if err != nil || meta == nil {
 		return false
 	}
-	user, _, _ := panelUser(meta.UserID)
+	user, _, _ := panelUser(meta.UserID, meta.TokenVersion)
 	return user != nil && user.UserRole == repository.AdminRoleName
 }
 

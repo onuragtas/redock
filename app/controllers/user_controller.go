@@ -183,6 +183,11 @@ func UpdateUser(c *fiber.Ctx) error {
 		user.UserRole = *req.UserRole
 	}
 	if req.UserStatus != nil {
+		if *req.UserStatus != user.UserStatus {
+			// Disabling (or re-enabling) ends the user's current sessions, so
+			// re-enabling does not bring old tokens back.
+			user.TokenVersion++
+		}
 		user.UserStatus = *req.UserStatus
 	}
 	if req.AllowedMenus != nil {

@@ -65,7 +65,7 @@ func setup(t *testing.T) fixture {
 
 func panelToken(t *testing.T, id uint) string {
 	t.Helper()
-	tok, err := utils.GenerateNewTokens(int(id), nil)
+	tok, err := utils.GenerateNewTokens(int(id), 0, nil)
 	if err != nil {
 		t.Fatalf("GenerateNewTokens: %v", err)
 	}

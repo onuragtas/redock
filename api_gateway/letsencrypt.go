@@ -602,7 +602,7 @@ func obtainCertificateViaACME(workDir string, cfg *LetsEncryptConfig, wantDomain
 	if err != nil {
 		return fmt.Errorf("marshal key: %w", err)
 	}
-	keyFile, err := os.Create(keyPath)
+	keyFile, err := createPrivateFile(keyPath)
 	if err != nil {
 		return fmt.Errorf("create key file: %w", err)
 	}
@@ -701,7 +701,7 @@ func generateSelfSignedCert(domains []string, certPath, keyPath string) error {
 		return err
 	}
 
-	keyFile, err := os.Create(keyPath)
+	keyFile, err := createPrivateFile(keyPath)
 	if err != nil {
 		return err
 	}
@@ -866,4 +866,19 @@ func GatewayWorkDir() string {
 		return ""
 	}
 	return g.workDir
+}
+
+// createPrivateFile opens path for writing as owner-only (0600). os.Create
+// made new keys 0644, and an existing file keeps its old mode, so the mode
+// is also set on a file that is already there.
+func createPrivateFile(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.Chmod(0600); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
 }

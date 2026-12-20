@@ -82,6 +82,10 @@ const logout = async () => {
   try {
     await ApiService.tunnelLogout()
   } catch (_) {}
+  // Ends the session on the server too (all of this user's tokens).
+  try {
+    await ApiService.signOut()
+  } catch (_) {}
   authStore.clearUser()
   ApiService.logout()
   router.push('/login')

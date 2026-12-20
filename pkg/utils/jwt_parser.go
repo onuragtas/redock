@@ -25,9 +25,10 @@ func ClaimUserID(claims jwt.MapClaims) (int, bool) { return getClaimUserID(claim
 
 // TokenMetadata struct to describe metadata in JWT.
 type TokenMetadata struct {
-	UserID      int
-	Credentials map[string]bool
-	Expires     int64
+	UserID       int
+	TokenVersion int
+	Credentials  map[string]bool
+	Expires      int64
 }
 
 // getClaimUserID extracts user ID from JWT claims (handles string, float64, int).
@@ -68,13 +69,26 @@ func ExtractTokenMetadata(c *fiber.Ctx) (*TokenMetadata, error) {
 		expires := int64(exp)
 
 		return &TokenMetadata{
-			UserID:      userID,
-			Credentials: map[string]bool{},
-			Expires:     expires,
+			UserID:       userID,
+			TokenVersion: ClaimTokenVersion(claims),
+			Credentials:  map[string]bool{},
+			Expires:      expires,
 		}, nil
 	}
 
 	return nil, err
+}
+
+// ClaimTokenVersion returns the token's "tv" claim; tokens issued before it
+// existed count as version 0.
+func ClaimTokenVersion(claims jwt.MapClaims) int {
+	switch v := claims["tv"].(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	}
+	return 0
 }
 
 // ExtractTokenMetadataIgnoringExpiry extracts metadata from JWT without validating expiry.

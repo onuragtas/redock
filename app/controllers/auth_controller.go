@@ -173,7 +173,7 @@ func UserSignIn(c *fiber.Ctx) error {
 	}
 
 	// Generate a new pair of access and refresh tokens.
-	tokens, err := utils.GenerateNewTokens(int(foundedUser.ID), credentials)
+	tokens, err := utils.GenerateNewTokens(int(foundedUser.ID), foundedUser.TokenVersion, credentials)
 	if err != nil {
 		// Return status 500 and token generation error.
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
@@ -203,7 +203,26 @@ func UserSignIn(c *fiber.Ctx) error {
 // @Security ApiKeyAuth
 // @Router /v1/user/sign/out [post]
 func UserSignOut(c *fiber.Ctx) error {
-	// Return status 204 no content.
+	// Signing out ends every session of this user: tokens are stateless, so
+	// the user's token version is raised and all older tokens (access and
+	// refresh, on every device) stop working.
+	meta, err := utils.ExtractTokenMetadata(c)
+	if err != nil {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": true, "msg": "invalid token"})
+	}
+	db := database.GetMemoryDB()
+	if db == nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "msg": "database not initialized"})
+	}
+	userPtr, err := memory.FindByID[*models.User](db, "users", uint(meta.UserID))
+	if err != nil || userPtr == nil {
+		return c.SendStatus(fiber.StatusNoContent)
+	}
+	user := *userPtr
+	user.TokenVersion++
+	if err := memory.Update(db, "users", &user); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "msg": err.Error()})
+	}
 	return c.SendStatus(fiber.StatusNoContent)
 }
 

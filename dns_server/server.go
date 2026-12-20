@@ -441,24 +441,9 @@ func (s *DNSServer) handleDNSRequest(w dns.ResponseWriter, r *dns.Msg) {
 
 	clientIP := getClientIP(w)
 
-	// Check cache first
 	var cached bool
 	var blocked bool
 	var blockReason string
-
-	if s.config.CacheEnabled {
-		if cachedMsg := s.cache.Get(domain, question.Qtype); cachedMsg != nil {
-			cachedMsg.SetReply(r)
-			w.WriteMsg(cachedMsg)
-			cached = true
-
-			// Log query
-			if s.config.QueryLogging {
-				s.logQuery(clientIP, domain, qtype, cachedMsg, blocked, blockReason, time.Since(startTime), cached)
-			}
-			return
-		}
-	}
 
 	// Check if domain should be blocked
 	if s.config.BlockingEnabled {
@@ -489,6 +474,23 @@ func (s *DNSServer) handleDNSRequest(w dns.ResponseWriter, r *dns.Msg) {
 			s.logQuery(clientIP, domain, qtype, msg, false, "Rewrite", time.Since(startTime), false)
 		}
 		return
+	}
+
+	// Cache only after the block list and rewrites: a domain blocked after
+	// it was cached, or blocked for this client only, must not be served
+	// from the shared cache.
+	if s.config.CacheEnabled {
+		if cachedMsg := s.cache.Get(domain, question.Qtype); cachedMsg != nil {
+			cachedMsg.SetReply(r)
+			w.WriteMsg(cachedMsg)
+			cached = true
+
+			// Log query
+			if s.config.QueryLogging {
+				s.logQuery(clientIP, domain, qtype, cachedMsg, blocked, blockReason, time.Since(startTime), cached)
+			}
+			return
+		}
 	}
 
 	// Forward to upstream DNS
