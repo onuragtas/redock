@@ -49,6 +49,13 @@ func (m *Manager) startQUICInterceptor(serverID uint, tunIface string) (*quicInt
 				}
 			}
 			qHost, qPort, _ := pc.OriginalDestinationFor(hello.Conn.RemoteAddr())
+			// A target this client already refused over TCP would refuse our
+			// QUIC certificate too, silently, after a timeout. Fail the
+			// handshake at once so the client falls back to TCP, where it is
+			// relayed undecrypted.
+			if m.passthrough.has(uid, hello.ServerName, qHost) {
+				return nil, fmt.Errorf("passthrough target %q: use TCP", hello.ServerName)
+			}
 			m.publishConnEvent("quic", hello.ServerName, qHost, qPort, uid, "attempt", "")
 
 			cert, err := m.CA.LeafCertificate(hello.ServerName)

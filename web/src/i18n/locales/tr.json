@@ -1005,7 +1005,8 @@
     "flowStatus": {
       "attempt": "QUIC denemesi",
       "blocked": "Engellendi (pinning?)",
-      "failed": "Başarısız"
+      "failed": "Başarısız",
+      "passthrough": "Geçirildi (çözülmedi)"
     },
     "flowPending": "Bekliyor",
     "rowPendingHint": "İstek yakalandı — yanıtın tamamlanması bekleniyor",

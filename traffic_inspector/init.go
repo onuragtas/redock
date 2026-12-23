@@ -21,6 +21,10 @@ type Manager struct {
 
 	mu      sync.Mutex
 	servers map[uint]*serverInterceptor
+
+	// passthrough holds targets whose client refused our certificate; their
+	// TLS is relayed undecrypted for a while (see passthrough.go).
+	passthrough *passthroughSet
 }
 
 // Init loads/creates the root CA, starts the capture hub, and registers
@@ -39,6 +43,8 @@ func Init(db *memory.Database) {
 		Hub:     NewHub(),
 		db:      db,
 		servers: make(map[uint]*serverInterceptor),
+
+		passthrough: newPassthroughSet(),
 	}
 
 	vpn_server.OnNATConfigured = manager.onServerNATConfigured

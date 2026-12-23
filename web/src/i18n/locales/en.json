@@ -1005,7 +1005,8 @@
     "flowStatus": {
       "attempt": "QUIC attempt",
       "blocked": "Blocked (pinning?)",
-      "failed": "Failed"
+      "failed": "Failed",
+      "passthrough": "Passed through (not decrypted)"
     },
     "flowPending": "Pending",
     "rowPendingHint": "Request captured — waiting on the response to complete",

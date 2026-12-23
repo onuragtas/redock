@@ -26,11 +26,33 @@ type peekConn struct {
 }
 
 func newPeekConn(c net.Conn) *peekConn {
-	return &peekConn{Conn: c, r: bufio.NewReader(c)}
+	return &peekConn{Conn: c, r: bufio.NewReaderSize(c, maxTLSRecord)}
 }
 
 func (p *peekConn) Read(b []byte) (int, error) {
 	return p.r.Read(b)
+}
+
+// maxTLSRecord is the largest TLS record a ClientHello can arrive in
+// (2^14 plaintext plus header); the reader's buffer must hold it to peek.
+const maxTLSRecord = 5 + 16384
+
+// peekTLSRecord returns the first TLS record (normally the whole ClientHello)
+// without consuming it. It peeks exactly the length the record header
+// announces: asking for a fixed larger size would block until the client
+// sends more, which it never does before our ServerHello, so the connection
+// stalled until the client gave up.
+func peekTLSRecord(pc *peekConn) []byte {
+	hdr, err := pc.r.Peek(5)
+	if err != nil {
+		return nil
+	}
+	n := 5 + (int(hdr[3])<<8 | int(hdr[4]))
+	if n > maxTLSRecord {
+		n = maxTLSRecord
+	}
+	rec, _ := pc.r.Peek(n)
+	return rec
 }
 
 // handleInterceptedConn is the entry point for every connection accepted on
@@ -58,6 +80,12 @@ func handleInterceptedConn(m *Manager, rawConn net.Conn) {
 		logWarn("traffic_inspector: no VPNUser matched source IP %s (flow will be tagged with user_id=0)", remoteIP)
 	}
 
+	serveInterceptedConn(m, rawConn, userID, host, port)
+}
+
+// serveInterceptedConn detects TLS vs plaintext on a redirected connection
+// whose real destination and user are known, and dispatches accordingly.
+func serveInterceptedConn(m *Manager, rawConn net.Conn, userID uint, host string, port int) {
 	pc := newPeekConn(rawConn)
 
 	peeked, err := pc.r.Peek(3)
@@ -67,9 +95,10 @@ func handleInterceptedConn(m *Manager, rawConn net.Conn) {
 		// Peek enough of the ClientHello to recover the SNI *before* we try to
 		// terminate the handshake, so a connection the client refuses (cert
 		// pinning) can still be reported to the dashboard with its target host.
-		sni := ""
-		if hello, perr := pc.r.Peek(2048); perr == nil || len(hello) > 0 {
-			sni = parseTLSClientHelloSNI(hello)
+		sni := parseTLSClientHelloSNI(peekTLSRecord(pc))
+		if m.passthrough.has(userID, sni, host) {
+			handlePassthroughConn(m, pc, userID, sni, host, port)
+			return
 		}
 		handleTLSConn(m, pc, userID, sni, host, port)
 		return
@@ -95,6 +124,9 @@ func handleTLSConn(m *Manager, pc *peekConn, userID uint, sni, host string, port
 		// The client refused our injected certificate — almost always cert
 		// pinning. Surface it in the dashboard with the SNI we peeked upfront.
 		m.publishConnEvent("tcp-tls", sni, host, port, userID, "blocked", err.Error())
+		// Retries would fail the same way and leave the device without
+		// network: relay this target undecrypted from now on.
+		m.passthrough.add(userID, sni, host)
 		return
 	}
 	if cs := tlsConn.ConnectionState().ServerName; cs != "" {

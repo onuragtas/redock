@@ -532,7 +532,7 @@ const getOrCreateFlow = (evt) => {
       bytesReceived: 0, // server->client (response-side / download)
       closed: false,
       error: '',
-      status: '', // '' = normal data flow | 'attempt' (QUIC) | 'blocked' (pinning) | 'failed'
+      status: '', // '' = normal data flow | 'attempt' (QUIC) | 'blocked' (pinning) | 'failed' | 'passthrough' (relayed undecrypted)
       attempts: 0, // how many times a coalesced status event (same stable flow_id) was seen
       chunks: []
     }
@@ -2400,7 +2400,8 @@ watch(activeTab, (tab) => {
                       :class="{
                         'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300': row.flow.status === 'blocked',
                         'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300': row.flow.status === 'attempt',
-                        'bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300': row.flow.status === 'failed'
+                        'bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300': row.flow.status === 'failed',
+                        'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300': row.flow.status === 'passthrough'
                       }"
                       :title="row.flow.error || ''"
                     >
