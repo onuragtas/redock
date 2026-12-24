@@ -1818,10 +1818,104 @@ onUnmounted(() => {
   }
 })
 
+// --- Packet capture (raw pcap of one VPN user's traffic) ---
+const captures = ref([])
+const captureForm = ref({ user_id: null, duration_minutes: 15, max_mb: 100 })
+const captureStarting = ref(false)
+let capturePollInterval = null
+
+const fetchCaptures = async () => {
+  try {
+    const response = await ApiService.get('/v1/vpn/captures')
+    if (response.data && !response.data.error) {
+      captures.value = response.data.data || []
+    }
+  } catch (error) {
+    console.error('Failed to fetch packet captures:', error)
+  }
+}
+
+const startCapture = async () => {
+  const sel = captureForm.value.user_id
+  const userId = sel && typeof sel === 'object' ? sel.value : sel
+  if (!userId) {
+    toast.warning(t('vpn.captureSelectUser'))
+    return
+  }
+  captureStarting.value = true
+  try {
+    await ApiService.post('/v1/vpn/captures', {
+      user_id: userId,
+      duration_minutes: parseInt(captureForm.value.duration_minutes) || 0,
+      max_mb: parseInt(captureForm.value.max_mb) || 0
+    })
+    toast.success(t('vpn.captureStarted'))
+    await fetchCaptures()
+  } catch (error) {
+    toast.error(t('vpn.captureStartFailed') + ': ' + (error.response?.data?.msg || error.message))
+  } finally {
+    captureStarting.value = false
+  }
+}
+
+const stopCapture = async (c) => {
+  try {
+    await ApiService.post(`/v1/vpn/captures/${c.id}/stop`)
+    await fetchCaptures()
+  } catch (error) {
+    toast.error(t('common.updateFailed') + (error.response?.data?.msg || error.message))
+  }
+}
+
+const downloadCapture = async (c) => {
+  try {
+    const response = await ApiService.get(`/v1/vpn/captures/${c.id}/download`, {
+      options: { responseType: 'blob' }
+    })
+    triggerDownload(new Blob([response.data], { type: 'application/vnd.tcpdump.pcap' }), `redock-${c.id}.pcap`)
+  } catch (error) {
+    toast.error(t('vpn.captureDownloadFailed'))
+  }
+}
+
+const deleteCapture = async (c) => {
+  if (!confirm(t('vpn.captureDeleteConfirm'))) return
+  try {
+    await ApiService.delete(`/v1/vpn/captures/${c.id}`)
+    await fetchCaptures()
+  } catch (error) {
+    toast.error(t('common.deleteFailed') + (error.response?.data?.msg || error.message))
+  }
+}
+
+const formatCaptureSize = (bytes) => {
+  if (!bytes) return '0 B'
+  if (bytes < 1024) return bytes + ' B'
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB'
+  return (bytes / (1024 * 1024)).toFixed(1) + ' MB'
+}
+
+const startCapturePolling = () => {
+  fetchCaptures()
+  if (!capturePollInterval) {
+    capturePollInterval = setInterval(() => {
+      if (captures.value.some((c) => c.active)) fetchCaptures()
+    }, 3000)
+  }
+}
+
+const stopCapturePolling = () => {
+  if (capturePollInterval) {
+    clearInterval(capturePollInterval)
+    capturePollInterval = null
+  }
+}
+
 // Only keep the traffic websocket (and the once/second duration tick) running while the
 // Live Traffic tab is active.
 watch(activeTab, (tab) => {
   if (tab === 'traffic') {
+    startCapturePolling()
     fetchFlows()
     fetchTrafficLogs()
     connectTrafficSocket()
@@ -1830,6 +1924,7 @@ watch(activeTab, (tab) => {
       trafficTickInterval = setInterval(() => { trafficNowTick.value = Date.now() }, 1000)
     }
   } else {
+    stopCapturePolling()
     disconnectTrafficSocket()
     if (trafficTickInterval) {
       clearInterval(trafficTickInterval)
@@ -2241,6 +2336,65 @@ watch(activeTab, (tab) => {
 
     <!-- Live Traffic Tab -->
     <div v-if="activeTab === 'traffic'" class="space-y-6">
+      <CardBox>
+        <SectionTitleLineWithButton :icon="mdiFileDocumentOutline" :title="t('vpn.captureTitle')" />
+        <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">{{ t('vpn.captureNote') }}</p>
+        <div class="mt-4 grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+          <FormField :label="t('vpn.captureUser')">
+            <FormControl
+              v-model="captureForm.user_id"
+              :options="users.map(u => ({ value: u.id, label: u.username + ' (' + (u.address || '').split('/')[0] + ')' }))"
+              :placeholder="t('vpn.captureSelectUser')"
+            />
+          </FormField>
+          <FormField :label="t('vpn.captureDuration')">
+            <FormControl v-model="captureForm.duration_minutes" type="number" placeholder="15" />
+          </FormField>
+          <FormField :label="t('vpn.captureMaxMb')">
+            <FormControl v-model="captureForm.max_mb" type="number" placeholder="100" />
+          </FormField>
+          <div class="mb-6">
+            <BaseButton :icon="mdiPlay" :label="t('vpn.captureStart')" color="info" :disabled="captureStarting" @click="startCapture" />
+          </div>
+        </div>
+        <div v-if="captures.length > 0" class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead>
+              <tr class="text-left text-xs text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700">
+                <th class="px-3 py-2">{{ t('vpn.captureUser') }}</th>
+                <th class="px-3 py-2">{{ t('vpn.captureStartedAt') }}</th>
+                <th class="px-3 py-2">{{ t('common.status') }}</th>
+                <th class="px-3 py-2">{{ t('vpn.capturePackets') }}</th>
+                <th class="px-3 py-2">{{ t('vpn.captureSize') }}</th>
+                <th class="px-3 py-2"></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="c in captures" :key="c.id" class="border-b border-slate-100 dark:border-slate-800">
+                <td class="px-3 py-2 font-mono">{{ c.username }} <span class="text-slate-400">{{ c.client_ip }}</span></td>
+                <td class="px-3 py-2">{{ new Date(c.started_at).toLocaleString() }}</td>
+                <td class="px-3 py-2">
+                  <span v-if="c.active" class="px-2 py-1 text-xs rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
+                    {{ t('vpn.captureRunning') }} · {{ new Date(c.ends_at).toLocaleTimeString() }}
+                  </span>
+                  <span v-else class="px-2 py-1 text-xs rounded bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    {{ t('vpn.captureStopReason.' + (c.stop_reason || 'manual')) }}
+                  </span>
+                </td>
+                <td class="px-3 py-2 font-mono">{{ c.packets }}</td>
+                <td class="px-3 py-2 font-mono">{{ formatCaptureSize(c.bytes) }} / {{ formatCaptureSize(c.max_bytes) }}</td>
+                <td class="px-3 py-2 whitespace-nowrap text-right">
+                  <BaseButton v-if="c.active" :icon="mdiStop" small color="warning" :title="t('vpn.captureStop')" @click="stopCapture(c)" />
+                  <BaseButton :icon="mdiDownload" small color="info" class="ml-1" :title="t('vpn.captureDownload')" @click="downloadCapture(c)" />
+                  <BaseButton :icon="mdiDelete" small color="danger" class="ml-1" :title="t('common.delete')" @click="deleteCapture(c)" />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-else class="text-sm text-slate-500 dark:text-slate-400">{{ t('vpn.captureEmpty') }}</p>
+      </CardBox>
+
       <CardBox>
         <SectionTitleLineWithButton :icon="mdiShieldLock" :title="t('vpn.liveTraffic')">
           <BaseButton

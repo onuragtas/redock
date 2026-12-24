@@ -43,4 +43,11 @@ func SetupVPNRoutes(app *fiber.App) {
 	vpn.Get("/flows", controllers.GetVPNFlows)
 	vpn.Post("/flows/replay", controllers.ReplayFlowRequest)
 	vpn.Get("/traffic-logs", controllers.GetVPNTrafficLogs)
+
+	// Packet capture (raw pcap of one peer's traffic)
+	vpn.Get("/captures", controllers.GetPacketCaptures)
+	vpn.Post("/captures", controllers.StartPacketCapture)
+	vpn.Post("/captures/:id/stop", controllers.StopPacketCapture)
+	vpn.Get("/captures/:id/download", controllers.DownloadPacketCapture)
+	vpn.Delete("/captures/:id", controllers.DeletePacketCapture)
 }

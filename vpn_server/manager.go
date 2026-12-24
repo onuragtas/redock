@@ -263,7 +263,7 @@ func (m *WireGuardManager) startServerInstance(server *VPNServer) error {
 		Errorf:   func(format string, args ...interface{}) {},
 	}
 
-	wgDevice := device.NewDevice(tunDevice, udpBind, logger)
+	wgDevice := device.NewDevice(&tappedTUN{Device: tunDevice, serverID: server.ID}, udpBind, logger)
 
 	config := fmt.Sprintf("private_key=%s\nlisten_port=%d\n",
 		hex.EncodeToString(privateKey[:]),

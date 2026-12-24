@@ -27,6 +27,7 @@ import (
 	"redock/platform/migrations"
 	"redock/rtc_server"
 	"redock/saved_commands"
+	"redock/packet_capture"
 	"redock/traffic_inspector"
 	"redock/tunnel_server"
 	"redock/turn_server"
@@ -118,6 +119,7 @@ func initialize() {
 	dns_server.Init(dockerEnvironmentManager)
 	vpn_server.Init()
 	traffic_inspector.Init(db)
+	packet_capture.Init(dataDir)
 	cloudflare.Init()
 	email_server.Init(dockerEnvironmentManager)
 	// Alerts are sent through this server's own mail, so this comes after the
